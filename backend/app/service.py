@@ -865,7 +865,9 @@ class Service:
         analyses = analyze_model(model, self.env(env_id), kpis)
         from .analyzers.dax_infer import infer_kpi
         from .analyzers.dax import DaxAnalyzer
+        from .analyzers.dax_describe import describe_dax
         from .core.scope import in_scope
+        from .engine.wiring import visual_label
         _an = DaxAnalyzer(model)
         scope_ids = {k.id for k in in_scope(kpis, model, self.scope(env_id))} if self.env(env_id).project else {k.id for k in kpis}
         from .analyzers.usage import unused_measures
@@ -878,7 +880,12 @@ class Service:
                             marked=_an.expand(mm.expression, (mm.name.lower(),), mark=True)[0]) if mm else None
             if inf:
                 bad = [n for n in inf.translation_notes if n.startswith("Not auto")]
-                d["dax_logic"] = describe(inf) if not bad else "Not auto-translatable: " + bad[0].split(": ", 1)[-1].split(". Provide")[0]
+                d["sql_translatable"] = not bad
+                if bad:                                   # no SQL equivalent: still say in words what the measure does
+                    d["dax_logic"] = describe_dax(mm.expression)
+                    d["translation_reason"] = bad[0].split(": ", 1)[-1].split(". Provide")[0]
+                else:
+                    d["dax_logic"] = describe(inf)
             k = kmap.get(a.kpi_id or "")
             if k:
                 d.update({"kpi_name": k.name, "business_definition": k.business_definition, "basis": k.basis,
@@ -886,12 +893,18 @@ class Service:
                           "kind": k.kind, "unit": k.unit, "expected_sql": k.expected_sql})
             used_by = [m.name for m in model.all_measures() if m.name != a.measure and f"[{a.measure.lower()}]" in m.expression.lower()]
             d["referenced_by"] = used_by
-            d["visuals"] = [v.title or v.id for v in model.visuals if f"[{a.measure}]".lower() in (x.lower() for x in v.measures)]
+            d["visuals"] = list(dict.fromkeys(visual_label(v) for v in model.visuals
+                                              if f"[{a.measure}]".lower() in (x.lower() for x in v.measures)))
             d["in_scope"] = a.kpi_id in scope_ids
             d["unused"] = a.measure.lower() in dead
             rows.append(d)
+        missing = kpi_measure_missing(model, kpis)
+        is_implicit = lambda k: (k.bi.measure or "").startswith("implicit:")
         return {"available": True, "measures": rows,
-                "kpis_without_measure": [{"kpi_id": k.id, "measure": k.bi.measure} for k in kpi_measure_missing(model, kpis)]}
+                # a column aggregated straight in a visual (implicit measure) has no DAX: not "missing"
+                "kpis_without_measure": [{"kpi_id": k.id, "measure": k.bi.measure} for k in missing if not is_implicit(k)],
+                "implicit_fields": [{"kpi_id": k.id, "field": k.bi.measure.split(":", 1)[1]} for k in kpis
+                                    if k.bi and is_implicit(k)]}
 
     # ----------------------------------------------------------- tests
     def generate(self, env_id: str, actor: str) -> list[dict]:

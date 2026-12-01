@@ -58,7 +58,7 @@ def _env(env_id: str):
 def session(u: User = Depends(current_user)):
     return {"user": u.name, "role": u.role, "app_name": os.environ.get("BIQA_APP_NAME", "VerityIQ"),
             "app_tagline": os.environ.get("BIQA_APP_TAGLINE", "Universal BI & Data Quality Assurance"), "auth_mode": "api-key" if os.environ.get("BIQA_USERS_JSON") else "dev (auth disabled)",
-            "ai": llm.status()}
+            "ai": llm.status(), "storage": state_sync.status() if os.environ.get("VERCEL") else {"persistent": True, "error": None}}
 
 
 @app.get("/api/platforms")
@@ -443,6 +443,33 @@ def audit(u: User = Depends(need("approver"))):
 FRONTEND = ROOT / "frontend"
 
 
+# Durable state on serverless hosts (no-op locally). Registered before basic_auth, so it runs inside it: only signed-in
+# requests touch storage.
+from .core.persist import StateSync
+from .core.secrets import _file as _secrets_path
+from .core.environment import PROJECTS_DIR as _PROJECTS_DIR
+state_sync = StateSync(svc, svc.store.path, _PROJECTS_DIR, _secrets_path())
+
+
+@app.middleware("http")
+async def durable_state(request, call_next):
+    from starlette.concurrency import run_in_threadpool
+    api = request.url.path.startswith("/api/") and request.url.path != "/api/health"
+    if api and state_sync.enabled:
+        await run_in_threadpool(state_sync.ensure_fresh)
+    resp = await call_next(request)
+    if api and state_sync.enabled and request.method in ("POST", "PUT", "PATCH", "DELETE") and resp.status_code < 400:
+        await run_in_threadpool(state_sync.save)
+    return resp
+
+
+@app.get("/api/health")
+def health():
+    """Unauthenticated liveness check: says only whether the app runs and whether storage is durable."""
+    return {"ok": True, "storage": "persistent" if state_sync.enabled else "temporary",
+            "storage_error": bool(state_sync.last_error)}
+
+
 @app.middleware("http")
 async def basic_auth(request, call_next):
     """Password-protect the whole app (UI + API) when BIQA_BASIC_AUTH="user:password" is set - the browser shows its own
@@ -451,6 +478,8 @@ async def basic_auth(request, call_next):
     import base64
     import hmac
     cred = os.environ.get("BIQA_BASIC_AUTH", "")
+    if request.url.path == "/api/health":
+        return await call_next(request)
     if cred:
         given = ""
         h = request.headers.get("authorization", "")

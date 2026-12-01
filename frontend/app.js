@@ -196,6 +196,8 @@ function download(path) {
 }
 const copyText = async (txt) => { try { await navigator.clipboard.writeText(txt); toast("Copied"); } catch { toast("Copy blocked - select the text instead"); } };
 
+const rememberProject = () => { try { if (S.env) localStorage.setItem("verityiq.project", S.env); } catch {} };
+
 // ------------------------------------------------------------------ navigation (wireframe)
 const NAV = [
   ["overview", "Overview", "home"], ["dax", "DAX Analysis", "fx"], ["usage", "Model Usage", "layers"], ["tests", "Test Cases", "list"],
@@ -410,7 +412,7 @@ async function renderScope() {
 }
 
 async function afterProject(id) {
-  S.envs = await api("/api/environments"); S.env = id; fillEnvSelect();
+  S.envs = await api("/api/environments"); S.env = id; rememberProject(); fillEnvSelect();
   try { await api(E("/tests/generate"), {method: "POST"}); } catch {}
 }
 
@@ -534,9 +536,10 @@ PAGES.dax = async () => {
     <div class="card stat" style="min-height:92px"><div class="ic" style="background:var(--nv)">${ico("alert", 3)}</div><div class="val">${nodef}</div><div class="lbl">No business definition</div><div class="sub">syntax-only checks</div></div></div>
   ${nodef ? `<div class="note blue">${nodef} KPI(s) have no business definition, so their PASS covers syntax and best practice only. Download the template, fill in the definitions with the business owner, and upload it. Or open a KPI and enter its definition.</div>` : ""}
   ${d.kpis_without_measure.length ? `<div class="note">KPIs whose measure is missing from the model: ${d.kpis_without_measure.map(k => `${k.kpi_id} → [${esc(k.measure)}]`).join(", ")}</div>` : ""}
+  ${(d.implicit_fields || []).length ? `<details class="more" style="margin:0 0 10px"><summary>${d.implicit_fields.length} column(s) are summed or counted directly in visuals (no DAX to check here - their values are tested on Test Cases)</summary><div style="font-size:12.5px;color:var(--ink-2);padding:6px 2px">${d.implicit_fields.map(k => `<span class="mono">${esc(k.field)}</span>`).join(", ")}</div></details>` : ""}
   <div style="display:flex;align-items:center;gap:10px"><div class="filters" id="fl" style="flex:1"></div>
     <label style="font-size:13px;color:var(--ink-2);display:flex;gap:6px;align-items:center"><input type="checkbox" id="daxAll" ${showAll ? "checked" : ""}> Show all ${allMs.length} measures (not only the ${allMs.filter(m => m.in_scope !== false).length} in test scope)</label></div>
-  <div class="card"><table><thead><tr><th>KPI</th><th>Measure</th><th style="width:22%">Business definition</th><th style="width:22%">What the DAX does</th><th>Syntax & refs</th><th>Business logic</th><th>DAX Status</th><th style="width:20%">Key finding</th></tr></thead><tbody id="dtb"></tbody></table></div>`;
+  <div class="card dax-tbl"><table><thead><tr><th>KPI</th><th>Measure</th><th style="width:22%">Business definition</th><th style="width:22%">What the DAX does</th><th>Syntax & refs</th><th>Business logic</th><th>DAX Status</th><th style="width:20%">Key finding</th></tr></thead><tbody id="dtb"></tbody></table></div>`;
   const draw = () => {
     const rows = ms.filter(m => filter === "All" || (filter === "FAIL" ? daxVerdict(m).s === "FAIL" : filter === "PASS" ? daxVerdict(m).s === "PASS" : m.definition_status === "NOT VALIDATED"));
     $("#fl").innerHTML = [["All", ms.length], ["PASS", pass], ["FAIL", fail], ["No definition", nodef]].map(([k, n]) => `<button class="${k === filter ? "on" : ""}" data-f="${k}">${k} (${n})</button>`).join("");
@@ -544,7 +547,7 @@ PAGES.dax = async () => {
     $("#dtb").innerHTML = rows.map(m => { const f = [...m.static_findings, ...m.definition_findings].sort((a, b) => ["error", "warning", "info"].indexOf(a.severity) - ["error", "warning", "info"].indexOf(b.severity))[0];
       return `<tr class="click" data-m="${esc(m.measure)}"><td class="mono" style="white-space:nowrap">${esc(m.kpi_id)}</td><td style="min-width:150px"><b>${esc(m.kpi_name || m.measure)}</b>${m.unused ? ' <span class="badge b-planned" title="Nothing in the report needs this measure - see Model Usage">unused</span>' : ""}<div class="mono" style="font-size:11.5px;color:var(--muted)">[${esc(m.measure)}]</div>${m.referenced_by.length ? `<div style="font-size:11px;color:var(--muted)">used by ${m.referenced_by.slice(0, 2).map(esc).join(", ")}${m.referenced_by.length > 2 ? ` +${m.referenced_by.length - 2}` : ""}</div>` : ""}</td>
       <td style="font-size:12.5px">${m.basis === "business" ? esc(m.business_definition) : '<span style="color:var(--muted)">Not supplied</span>'}</td>
-      <td style="font-size:12.5px">${esc(m.dax_logic || "")}</td>
+      <td style="font-size:12.5px">${esc(m.dax_logic || "")}${m.sql_translatable === false ? `<div class="nosql" title="${esc(m.translation_reason || "")}">Can't be recomputed from the source automatically - add a business definition</div>` : ""}</td>
       <td>${m.static_status === "FAIL" ? pill("FAIL") : m.static_status === "PASS" ? pill("PASS") : '<span class="pill s-WARN">' + ico("alert", 3) + "Warnings</span>"}</td>
       <td>${logicCell(m)}</td><td>${verdictPill(m)}</td>
       <td style="font-size:12.5px;color:var(--ink-2)">${f ? `<b>${f.rule}</b> ${esc(f.message).slice(0, 110)}` : "—"}</td></tr>`; }).join("") || '<tr><td colspan="8" class="empty">No KPIs</td></tr>';
@@ -574,7 +577,7 @@ async function showKpi(m) {
   openDrawer(`${esc(m.kpi_id)} · ${esc(m.kpi_name || m.measure)}`, `
     <section><div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">${verdictPill(m)} ${logicCell(m)} <span class="badge ${biz ? "b-implemented" : "b-partial"}">${biz ? "business definition" : "inferred from DAX (draft)"}</span></div>
       <dl class="kv"><dt>Business definition</dt><dd>${biz ? esc(k.business_definition) : '<span style="color:var(--muted)">Not supplied</span>'}</dd>
-      <dt>What the DAX does</dt><dd>${esc(m.dax_logic || "")}</dd>${m.basis === "business" ? `<dt>Definition as logic</dt><dd>${esc(m.logic || "")}</dd>` : ""}<dt>Used in visuals</dt><dd>${m.visuals.map(esc).join(", ") || "—"}</dd>
+      <dt>What the DAX does</dt><dd>${esc(m.dax_logic || "")}${m.sql_translatable === false ? `<div class="nosql">No SQL equivalent (${esc(m.translation_reason || "")}). Enter a business definition below to check it against the source.</div>` : ""}</dd>${m.basis === "business" ? `<dt>Definition as logic</dt><dd>${esc(m.logic || "")}</dd>` : ""}<dt>Used in visuals</dt><dd>${m.visuals.map(esc).join(", ") || "—"}</dd>
       ${(m.translation_notes || []).length ? `<dt>Notes</dt><dd>${m.translation_notes.map(esc).join("<br>")}</dd>` : ""}</dl></section>
     <section><h4>DAX expression</h4><pre class="code">${esc(m.expression)}</pre>${findingsHtml(m)}</section>
     <section><h4>Business definition ${biz ? "(edit)" : "(enter to verify business logic)"}</h4>
@@ -610,7 +613,9 @@ async function showKpi(m) {
       "Tolerance Value": $("#fTolV").value, "Rounding (dp)": $("#fRnd").value, "Expected SQL (optional)": $("#fSql").value, "KPI Name": m.kpi_name || m.measure};
     if ($("#fType").value === "ratio") Object.assign(row, {"Denominator Aggregation": $("#fDAgg").value, "Denominator Table": $("#fDTbl").value, "Denominator Column": $("#fDCol").value, "Denominator Filters": $("#fDFlt").value});
     if (!row["Business Definition"].trim()) { toast("Enter the business definition"); return; }
-    try { await api(E(`/kpis/${m.kpi_id}/definition`), {method: "POST", body: row}); toast("Definition saved; DAX re-checked and tests regenerated"); closeDrawer(); route(); }
+    try { await api(E(`/kpis/${m.kpi_id}/definition`), {method: "POST", body: row}); toast("Definition saved; DAX re-checked and tests regenerated");
+      await route({soft: true});                           // refresh the table behind, keep this KPI open with its new verdict
+      const fresh = (await api(E("/dax-analysis"))).measures.find(x => x.measure === m.measure); if (fresh) await showKpi(fresh); }
     catch (e) { if (e.message !== "snapshot") toast(e.message.replace(/^\d+: /, "")); }
   };
 }
@@ -1039,16 +1044,18 @@ async function route(opts = {}) {
   document.title = `${S.session.app_name || "VerityIQ"} · ${TITLES[S.route]}`;
   $("#ctxChip").innerHTML = `${ico("calendar")} ${esc(env?.default_context.label || "All data")} ${ico("chevron")}`;
   $("#modeBanner").innerHTML = (SNAP ? `<div class="mode-banner">${ico("alert")}<span><b>Static snapshot</b> of the sample project (${esc(SNAP.__captured__ || "")}). Read-only - run the app locally to upload your own PBIP.</span></div>`
-    : env && env.mode === "DEMO" ? `<div class="mode-banner">${ico("alert")}<span><b>Sample project</b> · demo data - results are labelled DEMO</span></div>` : "");
+    : env && env.mode === "DEMO" ? `<div class="mode-banner">${ico("alert")}<span><b>Sample project</b> · demo data - results are labelled DEMO</span></div>` : "")
+    + (S.session.storage && !S.session.storage.persistent ? `<div class="mode-banner">${ico("alert")}<span><b>Temporary storage</b> · projects on this hosted app are not saved and can disappear when it restarts.</span></div>` : "");
   if (!opts.soft) { $("#view").innerHTML = '<div class="empty">Loading…</div>'; closeDrawer(); }
   try { await PAGES[S.route](); } catch (e) { $("#view").innerHTML = `<div class="card empty">Could not load: ${esc(e.message)}</div>`; }
 }
 
 async function boot() {
   [S.session, S.platforms, S.envs] = await Promise.all([api("/api/session"), api("/api/platforms"), api("/api/environments")]);
-  S.env = (SNAP && SNAP.__env__) || S.envs[S.envs.length - 1]?.id || null;
+  let saved = null; try { saved = localStorage.getItem("verityiq.project"); } catch {}
+  S.env = (SNAP && SNAP.__env__) || (saved && S.envs.some(e => e.id === saved) ? saved : null) || S.envs[S.envs.length - 1]?.id || null;
   fillEnvSelect();
-  $("#envSelect").onchange = e => { if (SNAP) { toast("Snapshot contains one project only."); e.target.value = S.env; return; } S.env = e.target.value; closeDrawer(); route(); };
+  $("#envSelect").onchange = e => { if (SNAP) { toast("Snapshot contains one project only."); e.target.value = S.env; return; } S.env = e.target.value; rememberProject(); closeDrawer(); route(); };
   $("#avatar").textContent = S.session.user.split(/[-.@ ]/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join("");
   $("#avatar").title = `${S.session.user} (${S.session.role})`;
   $("#brandTag").textContent = S.session.app_tagline || "Universal BI & Data Quality Assurance";

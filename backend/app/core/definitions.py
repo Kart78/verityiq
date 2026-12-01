@@ -27,14 +27,52 @@ HELP = ("Fill one row per KPI. Aggregation: COUNT_ROWS | COUNT_DISTINCT | SUM | 
         "Leave definition columns empty to keep the KPI unvalidated.")
 
 
+def _filter_text(f: FilterSpec) -> str:
+    """FilterSpec -> the DAX-style predicate the importer reads back (Table[Col] = "x")."""
+    t, _, c = f.field.partition(".")
+    ref = f"{t}[{c}]" if c else f.field
+    def lit(v):
+        if v is True:
+            return "TRUE"
+        if v is False:
+            return "FALSE"
+        if isinstance(v, (int, float)):
+            return str(v)
+        return '"' + str(v).replace('"', '""') + '"'
+    if f.op == "is null":
+        return f"ISBLANK({ref})"
+    if f.op == "is not null":
+        return f"NOT ISBLANK({ref})"
+    if f.op in ("in", "not in") and isinstance(f.value, (list, tuple)):
+        body = f"{ref} IN {{{', '.join(lit(v) for v in f.value)}}}"
+        return body if f.op == "in" else f"NOT ({body})"
+    return f"{ref} {'<>' if f.op == '!=' else f.op} {lit(f.value)}"
+
+
+def _spec_cells(spec: Optional[MeasureSpec]) -> list:
+    """Aggregation, Table, Column, Filters of a business definition, so a downloaded template re-imports unchanged."""
+    if spec is None:
+        return ["", "", "", ""]
+    column = spec.column.split(".", 1)[1] if spec.column and "." in spec.column else (spec.column or "")
+    return [spec.aggregation or "", spec.table or "", column, "; ".join(_filter_text(f) for f in spec.filters)]
+
+
+def _row_order(k: KPIDefinition):
+    """Real measures first (KPI-001, KPI-002 ...), columns aggregated directly in visuals (implicit) last."""
+    implicit = bool(k.bi and (k.bi.measure or "").startswith("implicit:"))
+    import re as _re
+    return (implicit, [int(x) if x.isdigit() else x for x in _re.split(r"(\d+)", k.id)])
+
+
 def template_rows(kpis: list[KPIDefinition], model: ModelMetadata) -> list[list]:
     rows = []
-    for k in kpis:
+    for k in sorted(kpis, key=_row_order):
         m = model.measure(k.bi.measure) if k.bi else None
         b = k.basis == "business"
+        num = _spec_cells(k.measure or k.numerator) if b else ["", "", "", ""]
+        den = _spec_cells(k.denominator) if b and k.kind == "ratio" else ["", "", "", ""]
         rows.append([k.id, k.name, k.bi.measure if k.bi else "", k.business_definition if b else "",
-                     k.kind if b else "", (k.measure or k.numerator).aggregation if b and (k.measure or k.numerator) else "",
-                     "", "", "", "", "", "", "", k.multiplier if b and k.multiplier != 1 else "",
+                     k.kind if b else "", *num, *den, k.multiplier if b and k.multiplier != 1 else "",
                      k.tolerance.type if b else "", k.tolerance.value if b and k.tolerance.type != "exact" else "",
                      k.tolerance.rounding if b and k.tolerance.rounding is not None else "", k.expected_sql or "", k.owner or "",
                      describe(k) if k.basis == "inferred" else "", m.expression if m else ""])
