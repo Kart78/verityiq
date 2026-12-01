@@ -143,6 +143,26 @@ def _rapidocr(data: bytes) -> str:
     return "\n".join(r[1] for r in (res or []))
 
 
+_SERVER_OCR = None
+
+
+def server_ocr_available() -> bool:
+    """True when this server can read screenshots itself; otherwise the browser does it (Tesseract.js)."""
+    global _SERVER_OCR
+    if _SERVER_OCR is None:
+        try:
+            import rapidocr_onnxruntime  # type: ignore  # noqa: F401
+            _SERVER_OCR = True
+        except Exception:  # noqa: BLE001
+            try:
+                import shutil as _sh
+                import pytesseract  # type: ignore  # noqa: F401
+                _SERVER_OCR = bool(_sh.which("tesseract"))
+            except Exception:  # noqa: BLE001
+                _SERVER_OCR = False
+    return _SERVER_OCR
+
+
 def ocr_image(data: bytes, name: str) -> tuple[str, str]:
     try:                                           # 0. bundled offline OCR (pip package rapidocr-onnxruntime)
         txt = _rapidocr(data)
@@ -196,6 +216,26 @@ def _fuzzy_find(n: str, words: list[str], lines: list[str]) -> tuple[float, str]
     return best, phrase
 
 
+def _words_agree(n: str, phrase: str) -> bool:
+    """Every distinctive word of the KPI name has a look-alike in the matched text. Stops a window that runs across
+    two neighbouring cards ('... Cases' + 'FCR %') from matching another KPI ('Cases YoY %'), while OCR typos
+    ('Cortscted' for 'Contacted') and merged words ('ExecutiveSalesOverview') still match."""
+    compact = phrase.replace(" ", "")
+    toks = phrase.split()
+    for w in n.split():
+        if len(w) < 3 or w in ("the", "and", "of", "by", "per", "for", "number", "percent"):
+            continue
+        if w in compact:
+            continue
+        best = max([difflib.SequenceMatcher(None, w, t).ratio() for t in toks] or [0.0])
+        if len(compact) > len(w):                       # merged words: best window of the same length
+            best = max(best, max(difflib.SequenceMatcher(None, w, compact[i:i + len(w)]).ratio()
+                                 for i in range(0, len(compact) - len(w) + 1)))
+        if best < 0.6:
+            return False
+    return True
+
+
 def match_kpis(text: str, model: ModelMetadata, candidates: list[str], fuzzy: float = 0.86) -> list[dict]:
     """Find measures (by name or by the title of a visual showing them) mentioned in the text.
     fuzzy: similarity needed for an inexact match (lower for OCR'd screenshots)."""
@@ -224,7 +264,7 @@ def match_kpis(text: str, model: ModelMetadata, candidates: list[str], fuzzy: fl
         if len(n.replace(" ", "")) < 5:                # too short to match approximately
             continue
         best, phrase = _fuzzy_find(n, words, lines)
-        if best >= fuzzy:
+        if best >= fuzzy and _words_agree(n, phrase):
             hit(c, best, "similar wording", phrase)
     for title, ms in titles.items():
         if len(title) < 4:
@@ -233,7 +273,7 @@ def match_kpis(text: str, model: ModelMetadata, candidates: list[str], fuzzy: fl
             score, via, ph = 0.99, "visual title", title
         else:
             r, ph = _fuzzy_find(title, words, lines) if len(title.replace(" ", "")) >= 6 else (0.0, "")
-            if r < fuzzy:
+            if r < fuzzy or not _words_agree(title, ph):
                 continue
             score, via = min(r, 0.98), "visual title (similar)"
         for m in ms:

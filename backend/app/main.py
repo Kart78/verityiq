@@ -54,10 +54,16 @@ def _env(env_id: str):
 
 
 # ------------------------------------------------------------------ routes
+def _server_ocr() -> bool:
+    from .core.scope import server_ocr_available
+    return server_ocr_available()
+
+
 @app.get("/api/session")
 def session(u: User = Depends(current_user)):
     return {"user": u.name, "role": u.role, "app_name": os.environ.get("BIQA_APP_NAME", "VerityIQ"),
             "app_tagline": os.environ.get("BIQA_APP_TAGLINE", "Universal BI & Data Quality Assurance"), "auth_mode": "api-key" if os.environ.get("BIQA_USERS_JSON") else "dev (auth disabled)",
+            "ocr": "server" if _server_ocr() else "browser", "hosted": bool(os.environ.get("VERCEL")),
             "ai": llm.status(), "storage": state_sync.status() if os.environ.get("VERCEL") else {"persistent": True, "error": None}}
 
 
@@ -155,7 +161,10 @@ def get_scope(env_id: str):
 @app.post("/api/environments/{env_id}/scope")
 def set_scope(env_id: str, body: dict, u: User = Depends(need("tester"))):
     _env(env_id)
-    return svc.set_scope(env_id, body, u.name)
+    try:
+        return svc.set_scope(env_id, body, u.name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/environments/{env_id}/scope/files")

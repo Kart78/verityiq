@@ -8,7 +8,11 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = v => v === null || v === undefined ? "—" : (typeof v === "number" ? (Number.isInteger(v) ? v.toLocaleString() : (+v.toFixed(4)).toLocaleString()) : esc(v));
 const when = s => s ? new Date(s.endsWith("Z") || s.includes("+") ? s : s + "Z").toLocaleString([], {dateStyle: "medium", timeStyle: "short"}) : "—";
-function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
+function toast(msg, key) {           // key: reuse one toast for repeated updates (progress) instead of stacking them
+  let t = key && document.querySelector(`.toast[data-key="${key}"]`);
+  if (!t) { t = document.createElement("div"); t.className = "toast"; if (key) t.dataset.key = key; document.body.appendChild(t); }
+  t.textContent = msg; clearTimeout(t._h); t._h = setTimeout(() => t.remove(), 3200);
+}
 
 async function api(path, opts = {}) {
   if (SNAP) {
@@ -195,6 +199,24 @@ function download(path) {
   const a = document.createElement("a"); a.href = path; a.click();
 }
 const copyText = async (txt) => { try { await navigator.clipboard.writeText(txt); toast("Copied"); } catch { toast("Copy blocked - select the text instead"); } };
+
+// Screenshot OCR in the browser (Tesseract.js, bundled under /static/vendor): the image never leaves this computer;
+// only the recognised text is sent to match KPI names. Used when the server has no OCR engine (hosted deployment).
+let _ocrWorker = null;
+async function ocrInBrowser(file, onProgress) {
+  if (!window.Tesseract) await new Promise((ok, bad) => { const s = document.createElement("script"); s.src = "/static/vendor/tesseract/tesseract.min.js"; s.onload = ok; s.onerror = () => bad(new Error("Could not load the screenshot reader")); document.head.appendChild(s); });
+  if (!_ocrWorker) {
+    const base = location.origin + "/static/vendor/tesseract/";
+    _ocrWorker = await Tesseract.createWorker("eng", 1, {workerPath: base + "worker.min.js", corePath: base, langPath: base + "lang", gzip: true,
+      logger: m => { if (m.status === "recognizing text" && onProgress) onProgress(Math.round(m.progress * 100)); }});
+  }
+  const img = await createImageBitmap(file);                         // enlarge small dashboard text: OCR reads it far better
+  const k = Math.min(3, Math.max(1, 2400 / Math.max(img.width, 1)));
+  const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(img, 0, 0, c.width, c.height);
+  const { data } = await _ocrWorker.recognize(c);
+  return data.text || "";
+}
 
 const rememberProject = () => { try { if (S.env) localStorage.setItem("verityiq.project", S.env); } catch {} };
 
@@ -403,9 +425,21 @@ async function renderScope() {
     box.querySelectorAll("input[name=smode]").forEach(x => x.onchange = () => { sc.mode = x.value; const broad = ["dashboard", "all"].includes(sc.mode); sc.include = {slicers: broad, charts: broad, visual_checks: broad, data_quality: broad}; sc.incTouched = true; filter = sc.mode === "dashboard" ? "shown" : sc.mode === "all" ? "all" : "selected"; if (sc.mode === "custom" && !sc.selected.length) sc.rows.forEach(r => r.selected = !!r.displayed_on.length); draw(); });
     box.querySelectorAll("button[data-sf]").forEach(b => b.onclick = () => { filter = b.dataset.sf; draw(); });
     box.querySelectorAll(".kchk").forEach(c => c.onchange = () => { const r = sc.rows.find(x => x.measure === c.dataset.m); r.selected = c.checked; });
-    const rf = $("#reqFiles"); if (rf) rf.onchange = async e => { const fd = new FormData(); Array.from(e.target.files).forEach(f => fd.append("files", f, f.name));
-      try { sc = await upload(E("/scope/files"), fd); filter = "selected"; toast(`${sc.rows.filter(r => r.selected).length} KPI(s) matched - review and apply`); draw(); } catch (x) { if (x.message !== "snapshot") toast(x.message); } };
+    const rf = $("#reqFiles"); if (rf) rf.onchange = async e => {
+      const fd = new FormData();
+      try {
+        for (const f of Array.from(e.target.files)) {
+          if (/\.(png|jpe?g)$/i.test(f.name) && S.session.ocr !== "server") {
+            const text = await ocrInBrowser(f, p => toast(`Reading ${f.name} in your browser… ${p}%`, "ocr"));
+            fd.append("files", new Blob([text], {type: "text/plain"}), f.name + ".ocr.txt");
+          } else fd.append("files", f, f.name);
+        }
+        sc = await upload(E("/scope/files"), fd); filter = "selected";
+        const n = sc.rows.filter(r => r.selected).length;
+        toast(n ? `${n} KPI(s) matched - review and apply` : "No KPI names recognised - your current scope was kept; tick KPIs manually"); draw();
+      } catch (x) { if (x.message !== "snapshot") toast(x.message); } };
     $("#scopeSave").onclick = async () => { const body = {mode: sc.mode, include: sc.include}; if (sc.mode === "custom" || sc.mode === "requirements") body.selected = sc.rows.filter(r => r.selected).map(r => r.measure);
+      if (body.selected && !body.selected.length) { toast("Tick at least one KPI first - nothing was changed"); return; }
       try { sc = await api(E("/scope"), {method: "POST", body}); toast(`Scope applied: ${sc.in_scope_count} KPI(s); tests regenerated`); draw(); } catch (e) { if (e.message !== "snapshot") toast(e.message); } };
   };
   draw();
@@ -976,7 +1010,7 @@ PAGES.settings = async () => {
       <label class="db-f">Default catalog<input id="daCat" value="${esc(da.catalog || "")}"></label></div>
       <div class="form gen-f" id="genF" style="margin-top:4px"></div>
       <div class="file-f" style="margin-top:8px"><label style="display:block">Folder path with the files (optional)<input id="daFolder" value="${esc(env.data.config?.source_folder || "")}" placeholder="C:\\Users\\you\\OneDrive - Company\\Sales Reports" style="width:100%"></label>
-        <div style="font-size:12.5px;color:var(--ink-2);margin-top:6px">Values are computed from the dashboard's own Excel/CSV files - no server, HTTP path or sign-in needed. Either <b>upload</b> them under <b>Source files</b> below, or enter a <b>folder</b> on this computer that holds them (e.g. a SharePoint library synced with OneDrive - read fresh on every run; separate several folders with ;). Files at the path written in the Power Query are found automatically.</div></div><div class="db-f" style="font-size:12px;color:var(--muted);margin-top:8px">Secrets are stored in this computer's credential vault (Windows Credential Manager) and never shown again. Read-only: only single SELECT statements are run. The identity needs CAN USE on the warehouse and SELECT on the tables.</div><div class="gen-f" style="font-size:12px;color:var(--muted);margin-top:8px">Passwords and secrets go to this computer's credential vault (Windows Credential Manager) and are never shown again. Read-only: only single SELECT statements are run (sessions are opened read-only where the database supports it). A read-only login with SELECT on the dashboard's tables is enough.</div></div></div>
+        <div style="font-size:12.5px;color:var(--ink-2);margin-top:6px">Values are computed from the dashboard's own Excel/CSV files - no server, HTTP path or sign-in needed. Either <b>upload</b> them under <b>Source files</b> below, or enter a <b>folder</b> on this computer that holds them (e.g. a SharePoint library synced with OneDrive - read fresh on every run; separate several folders with ;). Files at the path written in the Power Query are found automatically.</div></div><div class="db-f" style="font-size:12px;color:var(--muted);margin-top:8px">${S.session.hosted ? "Secrets are kept on the server, encrypted at rest, and never shown again." : "Secrets are stored in this computer's credential vault (Windows Credential Manager) and never shown again."} Read-only: only single SELECT statements are run. The identity needs CAN USE on the warehouse and SELECT on the tables.</div><div class="gen-f" style="font-size:12px;color:var(--muted);margin-top:8px">Passwords and secrets go to this computer's credential vault (Windows Credential Manager) and are never shown again. Read-only: only single SELECT statements are run (sessions are opened read-only where the database supports it). A read-only login with SELECT on the dashboard's tables is enough.</div></div></div>
   <div id="srcboxS" style="margin-bottom:16px"></div>
   <div class="card" style="padding:18px;margin-bottom:16px"><h4 style="margin:0 0 10px">Test context</h4><div class="form" style="grid-template-columns:1fr 1fr 2fr">
     <label>Period label<input id="cxL" value="${esc(env.default_context.label)}"></label><label>Relative days (blank = all data)<input id="cxD" value="${env.default_context.relative_days ?? ""}"></label>

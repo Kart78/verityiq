@@ -552,6 +552,9 @@ class Service:
 
     def set_scope(self, env_id: str, body: dict, actor: str) -> dict:
         from .core.scope import MODES
+        if body.get("mode") in ("requirements", "custom") and "selected" in body and not body["selected"]:
+            raise ValueError("No KPIs selected - tick at least one KPI (or upload a document that names them) before applying. "
+                             "Your current tests were kept.")
         sc = self.scope(env_id)
         if body.get("mode") in MODES:
             sc["mode"] = body["mode"]
@@ -582,7 +585,10 @@ class Service:
                  for k in self.kpis(env_id) if k.bi]
         found, reads = [], []
         for name, data in files:
-            text, how = extract_text(name, data)
+            if name.lower().endswith(".ocr.txt"):          # screenshot already read in the browser (Tesseract.js)
+                text, how, name = data.decode("utf-8", "replace"), "OCR (in your browser)", name[:-len(".ocr.txt")]
+            else:
+                text, how = extract_text(name, data)
             reads.append({"file": name, "how": how, "chars": len(text)})
             for m in match_kpis(text, model, cands, fuzzy=0.8 if how.startswith(("OCR", "Claude")) else 0.86):
                 m["file"] = name
@@ -592,6 +598,12 @@ class Service:
             if m["measure"] not in best or best[m["measure"]]["score"] < m["score"]:
                 best[m["measure"]] = m
         sc = self.scope(env_id)
+        if not best:                                        # nothing recognised: keep the current scope and tests
+            sc.update({"files": reads})
+            sc.pop("_dead", None)
+            self.store.save_snapshot(env_id, "scope", sc)
+            self.store.audit(actor, "scope.from_files", env_id, {"files": reads, "matched": 0})
+            return self.scope_view(env_id)
         sc.update({"mode": "requirements", "selected": list(best), "evidence": list(best.values()), "files": reads})
         sc.pop("_dead", None)
         self.store.save_snapshot(env_id, "scope", sc)

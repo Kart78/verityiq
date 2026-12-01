@@ -5,6 +5,7 @@ by databricks-sql-connector >= 3.0. Every statement passes the read-only guard f
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Any, Optional
@@ -44,6 +45,12 @@ class DatabricksConnector(DataConnector):
         if mode == "pat":
             return str(self.config["access_token"]).strip()
         if mode == "none":
+            has_id, has_secret = bool(self.config.get("client_id")), bool(self.config.get("client_secret"))
+            if has_secret and not has_id:
+                raise ConnectorError("Client (application) ID is missing - a client secret is saved, but Databricks also needs "
+                                     "the service principal's application ID. Enter it in Settings and save.")
+            if has_id and not has_secret:
+                raise ConnectorError("Client secret is missing - enter the service principal's secret in Settings and save.")
             raise ConnectorError("No credentials: enter a client ID + client secret (service principal) or an access token in Settings")
         if getattr(self, "_tok", None) and time.time() < self._tok_exp - 120:
             return self._tok
@@ -112,8 +119,8 @@ class DatabricksConnector(DataConnector):
                     "HTTP path / warehouse not found" if re.search(r"404|RESOURCE_DOES_NOT_EXIST", msg, re.I) else
                     "TLS certificate not trusted - pip install truststore" if re.search(r"SSL|CERTIFICATE", msg, re.I) else
                     "timed out - warehouse starting or proxy blocking" if re.search(r"timed out|timeout", msg, re.I) else "")
-            return ConnectionTestResult(False, (hint + " | " if hint else "") + msg[:300] +
-                                        "  (run scripts\\check_databricks.py for a step-by-step diagnosis)", RunMode.LIVE)
+            local_tip = "" if os.environ.get("VERCEL") else "  (run scripts\\check_databricks.py for a step-by-step diagnosis)"
+            return ConnectionTestResult(False, (hint + " | " if hint else "") + msg[:300] + local_tip, RunMode.LIVE)
 
     def list_tables(self, catalog=None, schema=None) -> list[SourceTableMeta]:
         catalog = catalog or self.config.get("catalog")
