@@ -15,6 +15,12 @@ from ..engine.sql_safety import assert_read_only
 from .base import Capability, ConnectionTestResult, ConnectorError, DataConnector, QueryResult
 
 
+class WarehouseStarting(Exception):
+    def __init__(self, signed_in: bool, wait: float):
+        super().__init__("warehouse did not answer in time")
+        self.signed_in, self.wait = signed_in, wait
+
+
 class DatabricksConnector(DataConnector):
     platform = "databricks"
     sql_dialect = "databricks"
@@ -106,11 +112,56 @@ class DatabricksConnector(DataConnector):
             rows = [dict(zip(cols, r)) for r in cur.fetchall()]
         return rows, int((time.time() - t0) * 1000)
 
+    TEST_WAIT = 90          # seconds to wait for the probe query; a stopped SQL warehouse can take minutes to start
+
+    def _probe(self, wait: float) -> tuple[list[dict], int]:
+        """Run the probe query, but give up after `wait` seconds instead of hanging the request (a hosted request is
+        cut off by the platform, leaving no message at all). Raises WarehouseStarting when signed in but no answer."""
+        import threading
+        state: dict = {}
+
+        def work():
+            t0 = time.time()
+            try:
+                with self._connect() as conn:
+                    state["signed_in"] = True
+                    with conn.cursor() as cur:
+                        state["cursor"] = cur
+                        cur.execute("SELECT current_catalog() AS catalog, current_user() AS usr")
+                        cols = [d[0] for d in cur.description or []]
+                        state["rows"] = [dict(zip(cols, r)) for r in cur.fetchall()]
+                state["ms"] = int((time.time() - t0) * 1000)
+            except Exception as e:  # noqa: BLE001
+                state["error"] = e
+
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        th.join(wait)
+        if th.is_alive():
+            try:
+                if state.get("cursor") is not None:
+                    state["cursor"].cancel()            # do not leave the query queued on the warehouse
+            except Exception:  # noqa: BLE001
+                pass
+            raise WarehouseStarting(bool(state.get("signed_in")), wait)
+        if "error" in state:
+            raise state["error"]
+        return state["rows"], state["ms"]
+
     def test_connection(self) -> ConnectionTestResult:
         try:
-            rows, ms = self._run("SELECT current_catalog() AS catalog, current_user() AS usr")
+            rows, ms = self._probe(float(self.config.get("test_wait") or self.TEST_WAIT))
             return ConnectionTestResult(True, f"Connected as {rows[0]['usr']} via {self.auth_mode()} "
                                               f"(catalog {rows[0]['catalog']}, {ms} ms)", RunMode.LIVE)
+        except WarehouseStarting as w:
+            if w.signed_in:
+                return ConnectionTestResult(False, f"Signed in to Databricks as the service principal, but the SQL warehouse "
+                                                   f"did not answer within {int(w.wait)} s - it is most likely starting up "
+                                                   f"(a stopped warehouse can take a few minutes). Click Test connections again "
+                                                   f"in a minute.", RunMode.LIVE)
+            return ConnectionTestResult(False, f"No answer from {self._host()} within {int(w.wait)} s - check the server "
+                                               f"hostname, and that the workspace accepts connections from this app "
+                                               f"(IP access lists / private link).", RunMode.LIVE)
         except Exception as e:  # noqa: BLE001
             msg = str(e)
             hint = ("client ID or secret rejected" if "Service principal login failed" in msg else

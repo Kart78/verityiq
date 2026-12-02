@@ -218,6 +218,14 @@ async function ocrInBrowser(file, onProgress) {
   return data.text || "";
 }
 
+async function runConnTest() {
+  try { await api(E("/test-connection"), {method: "POST"}); }
+  catch (x) { if (x.message !== "snapshot") toast(/50[24]|timed? ?out|Failed to fetch/i.test(x.message)
+    ? "The connection test did not finish - the warehouse may still be starting. Try again in a minute." : x.message.replace(/^\d+: /, ""), "conn"); }
+  try { S.envs = await api("/api/environments"); } catch {}
+  route({soft: true});
+}
+
 const rememberProject = () => { try { if (S.env) localStorage.setItem("verityiq.project", S.env); } catch {} };
 
 // ------------------------------------------------------------------ navigation (wireframe)
@@ -991,7 +999,8 @@ PAGES.settings = async () => {
   const biOpts = S.platforms.filter(p => p.kind === "bi");
   const opt = (list, cur, sqlOnly) => list.map(p => `<option value="${p.key}" ${p.key === cur ? "selected" : ""} ${p.support === "planned" && !sqlOnly ? "disabled" : ""}>${esc(p.name)}${p.support === "planned" ? (sqlOnly ? " - SQL scripts only (run manually)" : " (planned)") : p.support === "demo" ? " (demo)" : ""}</option>`).join("");
   const conn = env.connections || {};
-  const st = side => conn[side] ? `<span class="dot" style="background:${conn[side].ok ? "var(--pass)" : "var(--fail)"}"></span>${conn[side].ok ? "Connected" : "Failed"} · <span style="color:var(--muted)">${esc(conn[side].message)}</span>` : `<span class="dot" style="background:var(--ne)"></span><span style="color:var(--muted)">Not tested</span>`;
+  const when = s => { const d = new Date(s || ""); return isNaN(d) ? "" : ` <span style="color:var(--muted)">(checked ${d.toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"})})</span>`; };
+  const st = side => conn[side] ? `<span class="dot" style="background:${conn[side].ok ? "var(--pass)" : "var(--fail)"}"></span>${conn[side].ok ? "Connected" : "Failed"} · <span style="color:var(--muted)">${esc(conn[side].message)}</span>${when(conn[side].tested_at)}` : `<span class="dot" style="background:var(--ne)"></span><span style="color:var(--muted)">Not tested since the settings were saved - click Test connections</span>`;
   $("#view").innerHTML = `<div class="page-h"><div><h3>Settings</h3><p>Where the dashboard values (BI) and the expected values (data) come from.</p></div><button class="btn btn-ghost" id="tc">${ico("plug")} Test connections</button></div>
   <div class="grid-2" style="grid-template-columns:1fr 1fr">
     <div class="card" style="padding:18px"><h4 style="margin:0 0 4px">BI platform</h4><div style="font-size:13px;margin-bottom:10px">${st("bi")}</div><div class="form">
@@ -1046,9 +1055,10 @@ PAGES.settings = async () => {
         : {platform: $("#daP").value, config: {server_hostname: $("#daH").value, http_path: $("#daPath").value, access_token: $("#daTok").value, catalog: $("#daCat").value}, clear: ["client_id", "client_secret", "tenant_id"]},
       default_context: {label: $("#cxL").value || "All data", relative_days: $("#cxD").value ? +$("#cxD").value : null}};
     try { await api(E("/settings"), {method: "PATCH", body: patch}); S.envs = await api("/api/environments");
-      toast("Saved - testing connections…"); await api(E("/test-connection"), {method: "POST"}); S.envs = await api("/api/environments"); route(); } catch (e) { if (e.message !== "snapshot") toast(e.message.replace(/^\d+: /, "")); }
+      toast("Saved - testing connections (up to 90 s if the warehouse is starting)…", "conn"); await runConnTest(); } catch (e) { if (e.message !== "snapshot") toast(e.message.replace(/^\d+: /, "")); }
   };
-  $("#tc").onclick = async e => { e.currentTarget.disabled = true; try { await api(E("/test-connection"), {method: "POST"}); S.envs = await api("/api/environments"); } catch (x) { if (x.message !== "snapshot") toast(x.message); } route(); };
+  $("#tc").onclick = async e => { e.currentTarget.disabled = true; e.currentTarget.innerHTML = `${ico("plug")} Testing…`;
+    toast("Testing connections (up to 90 s if the warehouse is starting)…", "conn"); await runConnTest(); };
 };
 
 // ------------------------------------------------------------------ router / boot

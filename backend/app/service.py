@@ -666,6 +666,9 @@ class Service:
                 env.mapping.fields[f].sample_values = vals
         save_project_environment(env)
         self.reload()
+        for side in ("bi", "data"):                     # an old result no longer describes the new settings
+            if side in patch:
+                self.store.clear_connection(env_id, side)
         if patch.get("column_sources") or patch.get("table_sources"):
             try:
                 self.refresh_source_types(env_id, actor)

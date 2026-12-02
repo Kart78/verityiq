@@ -70,6 +70,12 @@ class Store:
     def set_connection(self, env_id: str, side: str, ok: bool, message: str, mode: str) -> None:
         self._exec("INSERT OR REPLACE INTO connection_status VALUES (?,?,?,?,?,?)", (env_id, side, int(ok), message, mode, now()))
 
+    def clear_connection(self, env_id: str, side: Optional[str] = None) -> None:
+        if side:
+            self._exec("DELETE FROM connection_status WHERE env_id=? AND side=?", (env_id, side))
+        else:
+            self._exec("DELETE FROM connection_status WHERE env_id=?", (env_id,))
+
     def connections(self, env_id: str) -> dict:
         return {r["side"]: {"ok": bool(r["ok"]), "message": r["message"], "mode": r["mode"], "tested_at": r["tested_at"]}
                 for r in self._all("SELECT * FROM connection_status WHERE env_id=?", (env_id,))}

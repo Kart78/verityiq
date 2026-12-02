@@ -464,10 +464,11 @@ state_sync = StateSync(svc, svc.store.path, _PROJECTS_DIR, _secrets_path())
 async def durable_state(request, call_next):
     from starlette.concurrency import run_in_threadpool
     api = request.url.path.startswith("/api/") and request.url.path != "/api/health"
-    if api and state_sync.enabled:
-        await run_in_threadpool(state_sync.ensure_fresh)
+    mutating = request.method in ("POST", "PUT", "PATCH", "DELETE")
+    if api and state_sync.enabled:            # a change must start from the newest state, never a cached one
+        await run_in_threadpool(state_sync.ensure_fresh, mutating)
     resp = await call_next(request)
-    if api and state_sync.enabled and request.method in ("POST", "PUT", "PATCH", "DELETE") and resp.status_code < 400:
+    if api and state_sync.enabled and mutating and resp.status_code < 400:
         await run_in_threadpool(state_sync.save)
     return resp
 
