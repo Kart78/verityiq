@@ -427,6 +427,10 @@ def parse_partition_source(header: str, body: str, expressions: Optional[dict] =
         return "native_query", None
     names = re.findall(r'\[\s*Name\s*=\s*"([^"]+)"', b)
     if re.search(r"Databricks(MultiCloud)?\.(Catalogs|Query|Contents)", b):
+        if names and len(names[-3:]) < 3:              # catalog given as a connection option: [Catalog="x"]
+            opt = re.search(r'Databricks(?:MultiCloud)?\.Catalogs\s*\([^\]]*?\bCatalog\s*=\s*"([^"]+)"', b, re.S)
+            if opt and opt.group(1) not in names[-3:]:
+                return "databricks", ".".join([opt.group(1)] + names[-2:])
         return "databricks", ".".join(names[-3:]) if names else None
     if re.search(r"Snowflake\.Databases", b):
         return "snowflake", ".".join(names[-3:]) if names else None

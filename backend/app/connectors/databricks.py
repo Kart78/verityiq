@@ -280,6 +280,31 @@ class DatabricksConnector(DataConnector):
         return SourceTableMeta(catalog=parts[0] if len(parts) == 3 else None, schema_name=parts[-2] if len(parts) > 1 else None,
                                name=parts[-1], columns=cols)
 
+    def find_tables(self, names: list[str]) -> dict[str, list[str]]:
+        """Where do these tables/views really live? Unity Catalog lists every object this identity can see
+        (system.information_schema.tables). -> {lower name: ["catalog.schema.table", ...]}: exact names first,
+        then names that contain it (e.g. vw_<name>, <name>_v)."""
+        want = sorted({str(n).strip("`").lower() for n in names if n and re.fullmatch(r"[\w$ -]{1,128}", str(n).strip("`"))})[:100]
+        if not want:
+            return {}
+        lit = lambda x: "'" + x.replace("\\", "\\\\").replace("'", "''") + "'"
+        out: dict[str, list[str]] = {n: [] for n in want}
+        rows, _ = self._run("SELECT table_catalog, table_schema, table_name FROM system.information_schema.tables "
+                            f"WHERE lower(table_name) IN ({', '.join(lit(n) for n in want)}) "
+                            "AND table_schema <> 'information_schema' LIMIT 1000")
+        for r in rows:
+            out.setdefault(str(r["table_name"]).lower(), []).append(f"{r['table_catalog']}.{r['table_schema']}.{r['table_name']}")
+        missing = [n for n in want if not out.get(n)][:20]
+        if missing:
+            cond = " OR ".join(f"lower(table_name) LIKE {lit('%' + n.replace('_', chr(92) + '_') + '%')}" for n in missing)
+            rows, _ = self._run("SELECT table_catalog, table_schema, table_name FROM system.information_schema.tables "
+                                f"WHERE ({cond}) AND table_schema <> 'information_schema' LIMIT 200")
+            for r in rows:
+                for n in missing:
+                    if n in str(r["table_name"]).lower():
+                        out[n].append(f"{r['table_catalog']}.{r['table_schema']}.{r['table_name']}")
+        return {k: sorted(set(v)) for k, v in out.items()}
+
     def sample_values(self, fqn: str, column: str, n: int = 200) -> list:
         from ..core.environment import quote_fqn, quote_ident
         rows, _ = self._run(f"SELECT DISTINCT {quote_ident(column)} AS v FROM {quote_fqn(fqn)} "

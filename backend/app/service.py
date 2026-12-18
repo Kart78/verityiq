@@ -121,7 +121,7 @@ class Service:
         out["connection"] = self.test_connections(env_id, actor)
         return out
 
-    def refresh_source_types(self, env_id: str, actor: str = "system") -> dict:
+    def refresh_source_types(self, env_id: str, actor: str = "system", _retry: bool = False) -> dict:
         """Read physical column types from the source; for dates stored as text, detect their format.
         Lets the generated SQL convert them exactly as Power Query does (e.g. TRY_TO_DATE(col, 'MM/dd/yyyy'))."""
         from .core.formats import detect_date_format
@@ -211,6 +211,38 @@ class Service:
                             report.setdefault("slicer_values", []).append(f"{fname}: {fm.sample_values[0]!r}")
                     except Exception:  # noqa: BLE001
                         pass
+        # Tables not found: look them up in the catalog (Unity Catalog lists every table this identity can see).
+        lost = [c for c in report["checks"] if c["status"] == "not_found"]
+        if lost and hasattr(data, "find_tables"):
+            short = lambda src: re.split(r"\.(?=(?:[^`]*`[^`]*`)*[^`]*$)", src.strip())[-1].strip("`")
+            try:
+                found = data.find_tables([short(env.mapping.tables[c["table"]].source) for c in lost])
+            except Exception as e:  # noqa: BLE001
+                found, report["lookup_error"] = {}, str(e).splitlines()[0][:200]
+            fixed = []
+            for c in lost:
+                tm = env.mapping.tables[c["table"]]
+                cur = tm.source
+                name = short(cur).lower()
+                cands = found.get(name, [])
+                exact = [x for x in cands if x.split(".")[-1].lower() == name]
+                parts = [x.strip("`").lower() for x in re.split(r"\.(?=(?:[^`]*`[^`]*`)*[^`]*$)", cur.strip())]
+                same_schema = [x for x in exact if len(parts) > 1 and x.split(".")[-2].lower() == parts[-2]]
+                pick = same_schema[0] if len(same_schema) == 1 else exact[0] if len(exact) == 1 else None
+                if pick and not _retry:                 # fix once; a second pass only reports
+                    tm.source = pick
+                    fixed.append(f"{c['table']}: {cur} -> {pick}")
+                else:
+                    c["candidates"] = sorted(cands)[:8]
+                    if len(parts) == 2 and not cat:
+                        c["error"] = (c.get("error") or "") + " - this is a schema.table name with no catalog: set Default catalog in Settings or enter catalog.schema.table."
+            if fixed:                                   # check again with the corrected names
+                save_project_environment(env)
+                self.reload()
+                again = self.refresh_source_types(env_id, actor, _retry=True)
+                again["auto_fixed"] = fixed
+                self.store.save_snapshot(env_id, "source_types", again)
+                return again
         save_project_environment(env)
         self.reload()
         self.store.save_snapshot(env_id, "source_types", report)
