@@ -164,6 +164,32 @@ class PowerBIConnector(BIConnector):
     def build_measure_query(self, measure, filters, grain=None) -> str:
         return build_dax(measure, filters, grain)
 
+    def run_dax(self, query: str, max_rows: int = 500) -> dict:
+        """Any DAX query (DAX Studio-style): columns, first rows and elapsed time as seen from this app."""
+        self.require(Capability.QUERY_MEASURE)
+        ws, ds = self.config["workspace_id"], self.config["dataset_id"]
+        payload: dict = {"queries": [{"query": query}], "serializerSettings": {"includeNulls": True}}
+        if self.config.get("impersonated_user"):
+            payload["impersonatedUserName"] = self.config["impersonated_user"]
+        t0 = time.time()
+        r = self.session.post(f"{self.config.get('api_base', API)}/groups/{ws}/datasets/{ds}/executeQueries",
+                              json=payload, headers={"Authorization": f"Bearer {self._auth()}"}, timeout=120)
+        ms = int((time.time() - t0) * 1000)
+        if r.status_code != 200:
+            detail = r.text[:400]
+            try:
+                err = r.json().get("error", {})
+                detail = err.get("pbi.error", {}).get("details", [{}])[0].get("detail", {}).get("value") or err.get("message") or detail
+            except Exception:  # noqa: BLE001
+                pass
+            raise ConnectorError(f"executeQueries failed ({r.status_code}): {detail}")
+        res = (r.json().get("results") or [{}])[0]
+        if res.get("error"):
+            raise ConnectorError(f"DAX query error: {res['error']}")
+        rows = ((res.get("tables") or [{}])[0]).get("rows", [])
+        cols = list(rows[0].keys()) if rows else []
+        return {"columns": cols, "rows": rows[:max_rows], "row_count": len(rows), "ms": ms, "truncated": len(rows) > max_rows}
+
     def execute_query(self, query: str) -> QueryResult:
         self.require(Capability.QUERY_MEASURE)
         ws, ds = self.config["workspace_id"], self.config["dataset_id"]

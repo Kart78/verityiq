@@ -228,6 +228,38 @@ def usage_vpax_delete(env_id: str, u: User = Depends(need("tester"))):
     return svc.set_vpax(env_id, None, "", u.name)
 
 
+@app.get("/api/environments/{env_id}/performance")
+def performance(env_id: str):
+    _env(env_id)
+    return svc.performance(env_id)
+
+
+@app.post("/api/environments/{env_id}/performance/analyzer")
+async def performance_upload(env_id: str, file: UploadFile = File(...), u: User = Depends(need("tester"))):
+    _env(env_id)
+    try:
+        return svc.set_performance_file(env_id, await file.read(), file.filename or "performance.json", u.name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/environments/{env_id}/performance/analyzer")
+def performance_clear(env_id: str, u: User = Depends(need("tester"))):
+    _env(env_id)
+    return svc.set_performance_file(env_id, None, "", u.name)
+
+
+@app.post("/api/environments/{env_id}/performance/query")
+def performance_query(env_id: str, body: dict, u: User = Depends(need("tester"))):
+    _env(env_id)
+    try:
+        return svc.run_dax_query(env_id, str(body.get("query") or ""), int(body.get("runs") or 1), u.name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, str(e).splitlines()[0][:400])
+
+
 @app.get("/api/environments/{env_id}/best-practices")
 def best_practices(env_id: str):
     _env(env_id)

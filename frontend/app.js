@@ -231,7 +231,7 @@ const rememberProject = () => { try { if (S.env) localStorage.setItem("verityiq.
 // ------------------------------------------------------------------ navigation (wireframe)
 const NAV = [
   ["overview", "Overview", "home"], ["dax", "DAX Analysis", "fx"], ["usage", "Model Usage", "layers"], ["tests", "Test Cases", "list"],
-  ["execution", "Test Execution", "play"], ["validation", "Data Validation", "db"], ["reports", "Reports", "doc"], ["settings", "Settings", "gear"],
+  ["execution", "Test Execution", "play"], ["settings", "Settings", "gear"],
 ];
 function renderNav() {
   $("#nav").innerHTML = `<a href="#project" class="newproj ${S.route === "project" ? "active" : ""}">${ico("plus")}${S.env ? "Project / Upload PBIP" : "Upload PBIP"}</a>` +
@@ -338,6 +338,14 @@ PAGES.project = async () => {
   if (summary) { bindSummary(); renderSourceFiles("#srcbox"); renderScope(); renderColumnFix(summary); }
 };
 
+// Freshness column per table: Automatic (only a column named like a load/refresh timestamp), None, or a chosen date column.
+const freshSel = c => {
+  const cur = c.freshness_column == null ? "auto" : c.freshness_column;
+  const opts = [["auto", "Automatic"], ["", "None (no freshness test)"], ...(c.date_columns || []).map(x => [x, x])];
+  if (cur && cur !== "auto" && !opts.some(o => o[0] === cur)) opts.push([cur, cur + " (not in source)"]);
+  return `<select class="fsel" data-t="${esc(c.table)}" style="font:inherit;font-size:12.5px;border:1px solid var(--line);border-radius:8px;padding:5px 6px;max-width:220px">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+};
+
 function renderColumnFix(summary) {
   const sc = summary.source_check; const box = $("#colfix"); if (!box) return;
   const un = (sc && sc.unresolved) || [];
@@ -352,8 +360,8 @@ function renderColumnFix(summary) {
     const badge = c => c.status === "found" ? `<span class="dot" style="background:var(--pass)"></span>found` : c.status === "not_found" ? `<span class="dot" style="background:var(--fail)"></span><b style="color:var(--fail)">not found</b>` : `<span class="dot" style="background:var(--ne)"></span>no source`;
     head = `<div class="card" style="margin-top:16px;${bad.some(c => c.used) ? "border-color:#f2c9c4" : ""}"><div class="panel-h">${ico("check")} Project check against ${esc(plat)}<span class="sp"></span><span style="font-size:12.5px;color:var(--muted)">${sc.checked_at ? esc(new Date(sc.checked_at).toLocaleString()) : ""}</span></div><div class="panel-b">
       <div style="font-size:13px;margin-bottom:8px"><b>${ch.length - bad.length}/${ch.length}</b> tables found · <b>${cols[0]}/${cols[1]}</b> mapped columns found${(sc.converted || []).length ? ` · ${sc.converted.length} text date column(s) converted automatically` : ""}. ${bad.some(c => c.used) ? `<span style="color:var(--fail)">Tables marked <b>used</b> feed KPIs in test scope - enter their real name in ${esc(plat)} so those tests can run.</span>` : "All tables behind the KPIs in scope are available."}</div>
-      <table><thead><tr><th>Model table</th><th>Used by KPIs in scope</th><th>Name in ${esc(plat)}</th><th>Columns found</th><th>Status</th></tr></thead><tbody>
-      ${ch.map(c => `<tr><td><b>${esc(c.table)}</b></td><td>${c.used ? "used" : '<span style="color:var(--muted)">-</span>'}</td><td>${summary.data_platform === "files" ? `<span class="mono">${esc(c.source || "")}</span>` : `<input class="tsrc mono" data-t="${esc(c.table)}" value="${esc(c.source || "")}" placeholder="schema.table or database.schema.table" style="min-width:280px;font:inherit;font-size:12.5px;border:1px solid var(--line);border-radius:8px;padding:6px 8px">`}${c.error ? `<div style="color:var(--fail);font-size:11.5px;max-width:420px">${esc(c.error)}</div>` : ""}</td><td>${c.status === "found" ? `${c.columns_found}/${c.columns_total}` : "-"}</td><td>${badge(c)}</td></tr>`).join("")}</tbody></table>
+      <table><thead><tr><th>Model table</th><th>Used by KPIs in scope</th><th>Name in ${esc(plat)}</th><th>Columns found</th><th title="Load/refresh timestamp used by the data freshness test">Freshness column</th><th>Status</th></tr></thead><tbody>
+      ${ch.map(c => `<tr><td><b>${esc(c.table)}</b></td><td>${c.used ? "used" : '<span style="color:var(--muted)">-</span>'}</td><td>${summary.data_platform === "files" ? `<span class="mono">${esc(c.source || "")}</span>` : `<input class="tsrc mono" data-t="${esc(c.table)}" value="${esc(c.source || "")}" placeholder="schema.table or database.schema.table" style="min-width:280px;font:inherit;font-size:12.5px;border:1px solid var(--line);border-radius:8px;padding:6px 8px">`}${c.error ? `<div style="color:var(--fail);font-size:11.5px;max-width:420px">${esc(c.error)}</div>` : ""}</td><td>${c.status === "found" ? `${c.columns_found}/${c.columns_total}` : "-"}</td><td>${freshSel(c)}</td><td>${badge(c)}</td></tr>`).join("")}</tbody></table>
       ${summary.data_platform === "files" ? "" : `<button class="btn btn-primary btn-sm" id="tsrcSave" style="margin-top:10px">Save table names & re-check</button>`}</div></div>`;
   }
   if (!un.length) { box.innerHTML = head; bindTsrc(); return; }
@@ -370,6 +378,10 @@ function renderColumnFix(summary) {
 }
 
 function bindTsrc() {
+  document.querySelectorAll(".fsel").forEach(sel => sel.onchange = async () => {
+    try { await api(E("/settings"), {method: "PATCH", body: {freshness_columns: {[sel.dataset.t]: sel.value}}});
+      toast(`Freshness for ${sel.dataset.t}: ${sel.options[sel.selectedIndex].text} - tests updated`); }
+    catch (x) { if (x.message !== "snapshot") toast(x.message); } });
   const b = $("#tsrcSave"); if (!b) return;
   b.onclick = async () => { const ts = {}; document.querySelectorAll(".tsrc").forEach(x => { ts[x.dataset.t] = x.value.trim(); });
     b.disabled = true; toast("Saving and re-checking…");
@@ -816,10 +828,10 @@ PAGES.usage = async () => {
       ${S2.kept ? `<span class="chip">${S2.kept} kept by you</span>` : ""}</div>
     ${u.notes.map(n => `<div class="note blue" style="margin-bottom:8px">${esc(n)}</div>`).join("")}
     ${u.unresolved_report_refs.length ? `<div class="note" style="margin-bottom:8px"><b>Broken references in the report</b> (field no longer in the model): ${u.unresolved_report_refs.slice(0, 6).map(esc).join(" · ")}</div>` : ""}
-    <div class="filters" id="uTabs" style="margin:6px 0 12px">${[["usage", "Usage"], ["clean", "Clean up"], ["bpa", "Best practices"]].map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>
+    <div class="filters" id="uTabs" style="margin:6px 0 12px">${[["usage", "Usage"], ["clean", "Clean up"], ["bpa", "Best practices"], ["perf", "Performance"]].map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>
     <div id="uBody"></div>`;
   };
-  const render = () => { $("#view").innerHTML = head(); bindHead(); ({usage: drawUsage, clean: drawClean, bpa: drawBpa})[tab](); };
+  const render = () => { $("#view").innerHTML = head(); bindHead(); ({usage: drawUsage, clean: drawClean, bpa: drawBpa, perf: () => drawPerformance($("#uBody"), MB)})[tab](); };
   const refresh = async () => { u = await api(E("/usage")); render(); };
   const bindHead = () => {
     $("#uTabs").querySelectorAll("button").forEach(b => b.onclick = () => { tab = st.tab = b.dataset.tab; render(); });
@@ -942,22 +954,109 @@ PAGES.execution = async () => {
   };
   $("#view").innerHTML = `<div class="page-h"><div><h3>Test Execution</h3><p>Results per run - problems first. Click a row for evidence.</p></div>
     <select class="select" id="runSel">${runs.map(r => `<option value="${r.run_id}">${when(r.started_at)} · ${r.mode} · ${r.summary ? r.summary.counts.PASS + "/" + r.summary.total + " pass" : "running"}</option>`).join("")}</select>
-    <button class="btn btn-primary" id="run">${ico("play")} Run all tests</button></div><div id="res">${runs.length ? "" : '<div class="card empty">No runs yet.</div>'}</div>`;
+    <button class="btn btn-ghost" id="printRep" title="Printable QA report (save as PDF)">${ico("doc")} Print report</button>
+    <button class="btn btn-primary" id="run">${ico("play")} Run all tests</button></div>
+    ${runs.length ? `<div class="filters" id="execView" style="margin:0 0 12px"><button data-v="list" class="${st.view !== "recon" ? "on" : ""}">Results by status</button><button data-v="recon" class="${st.view === "recon" ? "on" : ""}">Source vs dashboard (latest)</button></div>` : ""}
+    <div id="res">${runs.length ? "" : '<div class="card empty">No runs yet.</div>'}</div>`;
   $("#run").onclick = e => doRun(e.currentTarget);
+  $("#printRep").onclick = () => { location.hash = "#reports"; };
+  document.querySelectorAll("#execView button").forEach(b => b.onclick = () => { st.view = b.dataset.v;
+    document.querySelectorAll("#execView button").forEach(x => x.classList.toggle("on", x === b));
+    if (st.view === "recon") renderReconciliation($("#res")); else drawRun(); });
   $("#runSel").value = sel || ""; st.followLatest = false;
   $("#runSel").onchange = e => { sel = e.target.value; drawRun(); };
-  if (runs.length) drawRun();
+  if (runs.length) (st.view === "recon" ? renderReconciliation($("#res")) : drawRun());
 };
 
-// ---------- Data validation
-PAGES.validation = async () => {
+// ---------- Performance (Model Usage › Performance): DAX Studio-style
+// Per-visual timings from Power BI's Performance analyzer export, VertiPaq memory from a .vpax, and a DAX query runner.
+async function drawPerformance(box, MB) {
+  const p = await api(E("/performance"));
+  const st = ui("perf");
+  const ms = v => v == null ? "-" : v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + " s" : Math.round(v) + " ms";
+  const C = {dax: "#2f6fed", render: "#8b5cf6", other: "#9aa4b2"};
+  const a = p.analyzer, v = p.vertipaq;
+  const bar = (r, max) => {
+    const w = x => max ? (x / max * 100).toFixed(2) + "%" : "0";
+    return `<div class="pbar" title="DAX query ${ms(r.dax_ms)} · Visual display ${ms(r.render_ms)} · Other ${ms(r.other_ms)}">
+      <span style="width:${w(r.dax_ms)};background:${C.dax}"></span><span style="width:${w(r.render_ms)};background:${C.render}"></span><span style="width:${w(r.other_ms)};background:${C.other}"></span></div>`;
+  };
+  const legend = `<span class="plg"><i style="background:${C.dax}"></i>DAX query</span><span class="plg"><i style="background:${C.render}"></i>Visual display</span><span class="plg"><i style="background:${C.other}"></i>Other (waiting)</span>`;
+  const maxT = a ? Math.max(1, ...a.visuals.map(r => r.total_ms)) : 1;
+  const sevDot = f => `<span class="dot" style="background:${f.level === "high" ? "var(--fail)" : "#e8833a"}"></span>`;
+  box.innerHTML = `
+  <div class="card" style="margin-bottom:16px"><div class="panel-h">${ico("play")} Visual timings (Performance analyzer)<span class="sp"></span>
+    <label class="btn btn-ghost btn-sm" style="cursor:pointer">${ico("plus")} ${a ? "Replace" : "Upload"} export (.json)<input type="file" id="paFile" hidden accept=".json"></label>
+    ${a ? `<button class="btn btn-ghost btn-sm" id="paClear">Remove</button>` : ""}</div>
+    <div class="panel-b">
+    ${!a ? `<div style="font-size:13px;color:var(--ink-2);line-height:1.6">In Power BI Desktop: <b>Optimize › Performance analyzer</b> → <b>Start recording</b> → <b>Refresh visuals</b> (on each page you want) → <b>Export</b>. Upload the .json here to see which visuals are slow and why - the same breakdown as the Performance analyzer pane, ranked, with the measures behind each query.</div>` : `
+      <div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">${[
+        [a.summary.visuals, "Visuals recorded"], [a.summary.slow, "Need attention", a.summary.slow > 0], [ms(a.summary.slowest_ms), "Slowest visual"], [ms(a.summary.total_dax_ms), "Total DAX query time"]]
+        .map(([x, l, bad]) => `<div class="card" style="padding:14px 16px"><div style="font-size:22px;font-weight:700;color:${bad ? "var(--fail)" : "var(--ink)"}">${x}</div><div style="color:var(--ink-2);font-size:12.5px">${l}</div></div>`).join("")}</div>
+      <div style="display:flex;gap:14px;align-items:center;margin-bottom:8px;font-size:12.5px;color:var(--ink-2)">${legend}<span class="sp" style="flex:1"></span>${esc(a.source || "")}</div>
+      <table class="tlist"><thead><tr><th>Visual</th><th style="width:34%">Time</th><th style="width:80px">Total</th><th style="width:80px">DAX</th><th>Finding</th></tr></thead><tbody>
+      ${a.visuals.slice(0, st.allVis ? 500 : 25).map((r, i) => `<tr class="click" data-i="${i}"><td><span class="tname">${esc(r.title || r.type || r.visual_id)}</span><div style="font-size:11.5px;color:var(--muted)">${esc(r.type || "")}${r.page ? " · " + esc(r.page) : ""}${r.action ? " · " + esc(r.action) : ""}</div></td>
+        <td>${bar(r, maxT)}</td><td class="mono">${ms(r.total_ms)}</td><td class="mono">${ms(r.dax_ms)}</td>
+        <td style="font-size:12.5px">${r.findings.map(f => `<div>${sevDot(f)}${esc(f.text)}</div>`).join("") || '<span style="color:var(--muted)">-</span>'}</td></tr>`).join("")}</tbody></table>
+      ${a.visuals.length > 25 ? `<button class="btn btn-ghost btn-sm" id="paAll" style="margin-top:8px">${st.allVis ? "Show top 25" : `Show all ${a.visuals.length}`}</button>` : ""}
+      ${a.measures.length ? `<details class="more" style="margin-top:12px"><summary>Measures in the slowest queries (${a.measures.length})</summary><table><thead><tr><th>Measure</th><th>Visuals</th><th>Slowest query</th></tr></thead><tbody>
+        ${a.measures.map(m => `<tr><td>${esc(m.measure)}</td><td>${m.visuals}</td><td class="mono">${ms(m.max_ms)}</td></tr>`).join("")}</tbody></table></details>` : ""}`}
+    </div></div>
+
+  <div class="card" style="margin-bottom:16px"><div class="panel-h">${ico("db")} Model memory (VertiPaq)</div><div class="panel-b">
+    ${!v ? `<div style="font-size:13px;color:var(--ink-2)">Upload a <b>.vpax</b> with the button at the top of this page (DAX Studio › Advanced › Export Metrics) to see which tables and columns use the most memory.</div>` : `
+      <div style="font-size:13px;margin-bottom:10px">Model size <b>${MB(v.total_bytes)}</b> · <b>${v.hinted}</b> column(s) with a hint${v.unused_bytes ? ` · <b style="color:var(--fail)">${MB(v.unused_bytes)}</b> in columns the report never uses` : ""}</div>
+      <div style="display:grid;grid-template-columns:1fr 2fr;gap:16px">
+        <div><div class="lbl" style="margin-bottom:6px">Tables</div><table><tbody>${v.tables.slice(0, 15).map(t => `<tr><td>${esc(t.table)}<div class="pbar thin"><span style="width:${t.share || 0}%;background:${C.dax}"></span></div></td><td class="mono" style="text-align:right">${MB(t.bytes)}</td><td class="mono" style="text-align:right;color:var(--muted)">${t.share ?? ""}%</td></tr>`).join("")}</tbody></table></div>
+        <div><div class="lbl" style="margin-bottom:6px">Largest columns</div><table><thead><tr><th>Column</th><th>Size</th><th>Distinct</th><th>Hint</th></tr></thead><tbody>${v.columns.slice(0, 20).map(c => `<tr><td>${esc(c.table)}[${esc(c.column)}]</td><td class="mono">${MB(c.bytes)}</td><td class="mono">${c.cardinality != null ? c.cardinality.toLocaleString() : "-"}</td><td style="font-size:12px">${c.hints.map(esc).join("; ") || '<span style="color:var(--muted)">-</span>'}</td></tr>`).join("")}</tbody></table></div>
+      </div>`}
+  </div></div>
+
+  <div class="card"><div class="panel-h">${ico("spark")} Run a DAX query</div><div class="panel-b">
+    ${p.dax_query.available ? "" : `<div class="note" style="margin-bottom:10px">${esc(p.dax_query.why)}</div>`}
+    <textarea id="daxQ" class="mono" spellcheck="false" style="width:100%;min-height:130px;font-size:12.5px;border:1px solid var(--line);border-radius:8px;padding:10px" placeholder="EVALUATE&#10;SUMMARIZECOLUMNS ( 'Date'[Year], &quot;Sales&quot;, [Total Sales] )">${esc(st.q || "")}</textarea>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:8px"><button class="btn btn-primary btn-sm" id="daxRun" ${p.dax_query.available ? "" : "disabled"}>${ico("play")} Run</button>
+      <label style="font-size:12.5px;color:var(--ink-2)">Runs <select id="daxRuns" style="font:inherit">${[1, 3, 5].map(n => `<option ${n === (st.runs || 1) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <span style="font-size:12px;color:var(--muted)">Read-only: EVALUATE / DEFINE queries only. Tip: open a slow visual above and run its query here.</span></div>
+    <div id="daxOut" style="margin-top:12px"></div></div></div>`;
+
+  const f = $("#paFile"); if (f) f.onchange = async e => { const file = e.target.files[0]; if (!file) return; const fd = new FormData(); fd.append("file", file, file.name);
+    try { await upload(E("/performance/analyzer"), fd); toast("Performance data loaded"); drawPerformance(box, MB); } catch (x) { if (x.message !== "snapshot") toast(x.message); } };
+  const c = $("#paClear"); if (c) c.onclick = async () => { await api(E("/performance/analyzer"), {method: "DELETE"}); drawPerformance(box, MB); };
+  const all = $("#paAll"); if (all) all.onclick = () => { st.allVis = !st.allVis; drawPerformance(box, MB); };
+  box.querySelectorAll("tr.click[data-i]").forEach(tr => tr.onclick = () => {
+    const r = a.visuals[+tr.dataset.i];
+    openDrawer(esc(r.title || r.type || r.visual_id), `<section><div style="color:var(--muted);font-size:12.5px;margin-bottom:8px">${esc(r.type)}${r.page ? " · page " + esc(r.page) : ""}</div><div style="display:flex;gap:12px;margin-bottom:8px;font-size:12.5px">${legend}</div>${bar(r, r.total_ms || 1)}
+      <dl class="kv" style="margin-top:12px"><dt>Total</dt><dd>${ms(r.total_ms)}</dd><dt>DAX query</dt><dd>${ms(r.dax_ms)}</dd><dt>Visual display</dt><dd>${ms(r.render_ms)}</dd><dt>Other</dt><dd>${ms(r.other_ms)}</dd>${r.direct_query_ms ? `<dt>DirectQuery</dt><dd>${ms(r.direct_query_ms)}</dd>` : ""}<dt>Rows</dt><dd>${r.rows ?? "-"}</dd><dt>Measures</dt><dd>${r.measures.map(esc).join(", ") || "-"}</dd></dl>
+      ${r.findings.map(f => `<div class="note" style="margin-top:8px">${esc(f.text)}</div>`).join("")}</section>
+      ${r.query ? `<section><div class="lbl">DAX query</div><pre class="mono" style="white-space:pre-wrap;font-size:12px;background:var(--bg);padding:10px;border-radius:8px;max-height:320px;overflow:auto">${esc(r.query)}</pre>
+        <button class="btn btn-ghost btn-sm" id="useQ">Copy to the query box</button></section>` : ""}`);
+    const uq = $("#useQ"); if (uq) uq.onclick = () => { st.q = r.query.replace(/^\s*\/\/.*$/gm, "").trim(); $("#daxQ").value = st.q; closeDrawer(); $("#daxQ").scrollIntoView({behavior: "smooth"}); };
+  });
+  $("#daxQ").oninput = e => { st.q = e.target.value; };
+  $("#daxRuns").onchange = e => { st.runs = +e.target.value; };
+  $("#daxRun").onclick = async e => {
+    const btn = e.currentTarget; btn.disabled = true; $("#daxOut").innerHTML = `<div style="color:var(--muted);font-size:13px">Running…</div>`;
+    try {
+      const r = await api(E("/performance/query"), {method: "POST", body: {query: $("#daxQ").value, runs: st.runs || 1}});
+      $("#daxOut").innerHTML = `<div style="font-size:13px;margin-bottom:8px"><b>${r.row_count.toLocaleString()}</b> row(s) · first run <b>${ms(r.first_ms)}</b>${r.timings_ms.length > 1 ? ` · best <b>${ms(r.best_ms)}</b> · runs: ${r.timings_ms.map(ms).join(", ")}` : ""}${r.truncated ? " · showing the first 500" : ""}</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(r.note)}</div>
+        <div style="overflow:auto;max-height:420px"><table><thead><tr>${r.columns.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${r.rows.map(row => `<tr>${r.columns.map(c => `<td class="mono">${fmt(row[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    } catch (x) { $("#daxOut").innerHTML = `<div class="note">${esc(x.message.replace(/^\d+: /, ""))}</div>`; }
+    btn.disabled = false;
+  };
+}
+
+// ---------- Data validation (shown inside Test Execution: "Source vs dashboard")
+PAGES.validation = async () => { location.hash = "#execution"; ui("execution").view = "recon"; };   // old links
+async function renderReconciliation(target) {
   const [latest, tests] = await Promise.all([api(E("/results/latest")), api(E("/tests"))]);
   const tmap = Object.fromEntries(tests.map(t => [t.id, t]));
   const kpiRes = Object.values(latest).filter(r => tmap[r.test_id]?.executor === "kpi_value");
   const grain = Object.values(latest).filter(r => tmap[r.test_id]?.executor === "kpi_grain");
   const dq = Object.values(latest).filter(r => tmap[r.test_id]?.category === "Data Quality");
   const sortId = (a, b) => a.test_id.localeCompare(b.test_id, undefined, {numeric: true});
-  $("#view").innerHTML = `<div class="page-h"><div><h3>Data Validation</h3><p>Source value vs ${biShort(curEnv())} value, same filters.</p></div></div>
+  target.innerHTML = `<p style="margin:0 0 12px;color:var(--ink-2);font-size:13px">Latest result per test: source value vs ${esc(biShort(curEnv()))} value, same filters.</p>
   <div class="card" style="margin-bottom:16px"><div class="panel-h">${ico("scale")} KPI reconciliation</div><table><thead><tr><th>Test</th><th>Context</th><th>Expected (source)</th><th>Actual (BI)</th><th>Difference</th><th>Tolerance</th>${new Set(kpiRes.map(r => r.mode)).size > 1 ? "<th>Mode</th>" : ""}<th>Status</th></tr></thead><tbody>
     ${kpiRes.sort(sortId).map(r => { const t = tmap[r.test_id]; return `<tr class="click" data-id="${esc(r.test_id)}"><td><b>${esc(t.name)}</b><div class="mono" style="font-size:11.5px;color:var(--muted)">${esc(t.display_id || "")}</div></td><td style="font-size:12px">${t.filter_context.map(f => `${esc(f.field)} ${esc(f.op)} ${esc(f.value)}`).join("<br>") || "—"}</td>
       <td class="mono">${fmt(r.expected)}</td><td class="mono">${fmt(r.actual)}</td><td class="mono" style="color:${r.status === "FAIL" ? "var(--fail)" : "inherit"}">${fmt(r.difference)}</td><td style="font-size:12px">${t.tolerance ? t.tolerance.type + (t.tolerance.type !== "exact" ? " " + t.tolerance.value : "") : ""}</td>${new Set(kpiRes.map(x => x.mode)).size > 1 ? `<td><span class="badge ${r.mode === "DEMO" ? "b-demo" : r.mode === "MANUAL" ? "b-partial" : "b-implemented"}">${r.mode}</span></td>` : ""}<td>${pill(r.status)}</td></tr>`; }).join("") || '<tr><td colspan="8" class="empty">Not run yet</td></tr>'}</tbody></table></div>
@@ -965,17 +1064,17 @@ PAGES.validation = async () => {
     ${grain.sort(sortId).map(r => `<tr class="click" data-id="${esc(r.test_id)}"><td><b>${esc(tmap[r.test_id].name)}</b><div class="mono" style="font-size:11.5px;color:var(--muted)">${esc(r.test_id)}</div></td><td class="mono">${fmt(r.expected)} / ${fmt(r.actual)}</td><td class="mono">${fmt(r.difference)}</td><td>${pill(r.status)}</td></tr>`).join("") || '<tr><td colspan="4" class="empty">Not run yet</td></tr>'}</tbody></table></div>
   <div class="card"><div class="panel-h">${ico("db")} Data quality checks</div><table><thead><tr><th>Check</th><th>Source object</th><th>Result</th><th>Status</th></tr></thead><tbody>
     ${dq.sort(sortId).map(r => `<tr class="click" data-id="${esc(r.test_id)}"><td>${esc(tmap[r.test_id].name)}</td><td class="mono">${esc(tmap[r.test_id].source_mapping)}</td><td class="mono">${fmt(r.actual)}</td><td>${pill(r.status)}</td></tr>`).join("") || '<tr><td colspan="4" class="empty">Not run yet</td></tr>'}</tbody></table></div>`;
-  $("#view").querySelectorAll("tr.click").forEach(tr => tr.onclick = () => showTest(tmap[tr.dataset.id], latest[tr.dataset.id]));
-};
+  target.querySelectorAll("tr.click").forEach(tr => tr.onclick = () => showTest(tmap[tr.dataset.id], latest[tr.dataset.id]));
+}
 
-// ---------- Reports
+// ---------- Reports (opened from Test Execution › Print report)
 PAGES.reports = async () => {
   const [ov, tests, dax] = await Promise.all([api(E("/overview")), api(E("/tests")), api(E("/dax-analysis"))]);
   const env = curEnv(); const cur = ov.current, c = cur.counts, latest = ov.latest;
   const tmap = Object.fromEntries(tests.map(t => [t.id, t]));
   const list = Object.values(latest).filter(r => tmap[r.test_id]);
   const ms = (dax.measures || []).filter(m => m.kpi_id);
-  $("#view").innerHTML = `<div class="page-h no-print"><div><h3>QA Report</h3><p>Print or save as PDF from your browser.</p></div><button class="btn btn-primary" id="pr">${ico("download")} Print / PDF</button></div>
+  $("#view").innerHTML = `<div class="page-h no-print"><div><h3>QA Report</h3><p>Print or save as PDF from your browser.</p></div><a class="btn btn-ghost" href="#execution">Back to results</a><button class="btn btn-primary" id="pr">${ico("download")} Print / PDF</button></div>
   <div class="card report" style="padding:26px 30px"><h2 style="margin:0">${biShort(env)} QA Report - ${esc(env.name)}</h2>
   <div style="color:var(--muted);margin:4px 0 14px">Generated ${when(new Date().toISOString())} · latest result per test · modes: ${[...new Set(list.map(r => r.mode))].join(", ") || "—"}</div>
   ${list.some(r => r.mode === "DEMO") ? '<div class="note">Includes DEMO results on sample data. Not evidence about any production system.</div>' : ""}

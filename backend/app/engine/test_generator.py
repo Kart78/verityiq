@@ -98,7 +98,9 @@ def visual_context(env: EnvironmentConfig, v) -> tuple[list[FilterSpec], list[st
 
 def generate_tests(env: EnvironmentConfig, kpis: list[KPIDefinition], model: ModelMetadata,
                    analyses: list[MeasureAnalysis], requirements: list[Requirement],
-                   scope: Optional[dict] = None) -> list[TestCase]:
+                   scope: Optional[dict] = None, source_columns: Optional[dict] = None) -> list[TestCase]:
+    """source_columns: {model table: [physical column names]} from the last source check, when known - tests are only
+    written for columns that really exist in the source."""
     from ..core.scope import in_scope, includes
     tests: list[TestCase] = []
     mode = (scope or {}).get("mode", "all")
@@ -356,14 +358,29 @@ def generate_tests(env: EnvironmentConfig, kpis: list[KPIDefinition], model: Mod
                 source_mapping=t.source, target_mapping="-", steps=["Compare COUNT(*) with COUNT(DISTINCT key)"],
                 expected_result="0 duplicate rows", executor="dq_duplicates", params={"table": tname, "sql": g.render_inline(_dialect(env))},
                 ai_explanation="Duplicate keys on the one-side make the relationship ambiguous and inflate totals."))
-    fact_tables = {j.left for j in env.mapping.joins} or set(env.mapping.tables)
-    for tname in sorted(t for t in fact_tables if keep(t)):
+    # Freshness: only on a real load/refresh timestamp. A business date (record_create_dt, order date) says when an event
+    # happened, not when data was loaded - it is never guessed. A table whose name says it tracks freshness (e.g.
+    # "RPT_Data Freshness") is the report's own source of truth; an explicit per-table choice (freshness_column) wins.
+    load_name = re.compile(r"updat|modif|load|ingest|etl|refresh|last_?run|processed|as_?of|_at$|timestamp|sync", re.I)
+    def in_source(tname: str, col: str) -> bool:
+        cols = (source_columns or {}).get(tname)
+        return cols is None or col.lower() in {c.lower() for c in cols}
+    fresh_tables = {t for t in env.mapping.tables if re.search(r"fresh", t, re.I)}
+    fact_tables = ({j.left for j in env.mapping.joins} or set(env.mapping.tables)) | fresh_tables
+    for tname in sorted(t for t in fact_tables if keep(t) or t in fresh_tables and inc["data_quality"]):
         tm = env.mapping.tables.get(tname)
         if not tm or not tm.source:
             continue
-        cands = [(f, fm) for f, fm in env.mapping.fields.items() if fm.table == tname and fm.source and fm.data_type == "date"]
-        pick = (next(((f, fm) for f, fm in cands if re.search(r"updat|modif|load|ingest|etl|refresh|_at$|timestamp", fm.source, re.I)), None)
-                or (cands[0] if tm.freshness_column is None and len(cands) == 1 else None))
+        cands = [(f, fm) for f, fm in env.mapping.fields.items()
+                 if fm.table == tname and fm.source and fm.data_type in ("date", "datetime", "timestamp")
+                 and in_source(tname, fm.source)]
+        if tm.freshness_column is not None:                 # set by the user ("" = no freshness test for this table)
+            want = tm.freshness_column.strip().lower()
+            pick = next(((f, fm) for f, fm in env.mapping.fields.items() if fm.table == tname and fm.source
+                         and want in (fm.source.lower(), f.lower(), f.split(".", 1)[-1].lower())), None) if want else None
+        else:
+            named = [c for c in cands if load_name.search(c[1].source)]
+            pick = named[0] if named else (cands[0] if tname in fresh_tables and cands else None)
         if not pick:
             continue
         g = dq_freshness_sql(env, pick[0])
@@ -373,7 +390,10 @@ def generate_tests(env: EnvironmentConfig, kpis: list[KPIDefinition], model: Mod
             target_mapping="-", steps=["Query MAX(timestamp) on source", "Compare age with the limit"],
             expected_result="Latest record <= 1 day old", executor="dq_freshness",
             params={"field": pick[0], "max_age_days": 1, "sql": g.render_inline(_dialect(env))},
-            ai_explanation="Stale data makes every KPI wrong even when formulas are correct. Column picked by name - confirm it is the load/update timestamp."))
+            ai_explanation=("Stale data makes every KPI wrong even when formulas are correct. "
+                            + ("Column chosen in Settings." if tm.freshness_column else
+                               "Taken from the report's freshness table." if tname in fresh_tables and not load_name.search(pick[1].source) else
+                               "Column picked by its name (load/refresh timestamp) - change it in Settings › Advanced › Freshness column if needed."))))
     for i, j in enumerate(env.mapping.joins):
         lt, rt = env.mapping.tables.get(j.left), env.mapping.tables.get(j.right)
         if not (lt and rt and lt.source and rt.source) or not (keep(j.left) or keep(j.right)):

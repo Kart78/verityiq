@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 import re
 from pathlib import Path
 from typing import Optional
@@ -255,6 +256,21 @@ class Service:
         self.store.audit(actor, "connection.test", env_id, out)
         return out
 
+    def _source_check_view(self, env, sc: Optional[dict]) -> Optional[dict]:
+        """Add, per table, its date columns (that exist in the source) and the freshness column choice."""
+        if not sc or not sc.get("checks"):
+            return sc
+        cols = sc.get("columns") or {}
+        for chk in sc["checks"]:
+            t = chk.get("table")
+            have = {c.lower() for c in cols.get(t, [])} if t in cols else None
+            chk["date_columns"] = sorted({fm.source for f, fm in env.mapping.fields.items()
+                                          if fm.table == t and fm.source and fm.data_type in ("date", "datetime", "timestamp")
+                                          and (have is None or fm.source.lower() in have)})
+            tm = env.mapping.tables.get(t)
+            chk["freshness_column"] = tm.freshness_column if tm else None   # None = automatic, "" = no freshness test
+        return sc
+
     # ----------------------------------------------------------- KPIs
     def kpis(self, env_id: str) -> list[KPIDefinition]:
         env = self.env(env_id)
@@ -481,7 +497,7 @@ class Service:
                 "measures": len(model.all_measures()) if model else 0, "source_platform_detected": env.source_platform_detected,
                 "data_platform": env.data.platform, "notes": notes, "notes_info": notes_info,
                 "unsupported": model.unsupported if model else [],
-                "source_check": (self.store.snapshot(pid, "source_types") or {}).get("body"),
+                "source_check": self._source_check_view(env, (self.store.snapshot(pid, "source_types") or {}).get("body")),
                 "scope": {**self.scope(pid), "in_scope_count": self._scope_count(pid, model)},
                 "source_files": self.source_files(pid) if any(tm.file for tm in env.mapping.tables.values()) else None,
                 "kpis_business": sum(1 for k in self.kpis(pid) if k.basis == "business"),
@@ -657,6 +673,9 @@ class Service:
         for t, src in (patch.get("table_sources") or {}).items():
             if t in env.mapping.tables:
                 env.mapping.tables[t].source = src or None
+        for t, col in (patch.get("freshness_columns") or {}).items():
+            if t in env.mapping.tables:              # None/"auto" = automatic, "" = no freshness test, else a column
+                env.mapping.tables[t].freshness_column = None if col in (None, "auto") else str(col).strip()
         for f, src in (patch.get("column_sources") or {}).items():
             if f in env.mapping.fields and src:
                 env.mapping.fields[f].source = src
@@ -674,7 +693,7 @@ class Service:
                 self.refresh_source_types(env_id, actor)
             except Exception:  # noqa: BLE001
                 pass
-        if any(k in patch for k in ("data", "table_sources", "default_context", "column_sources")) and self.store.tests(env_id):
+        if any(k in patch for k in ("data", "table_sources", "default_context", "column_sources", "freshness_columns")) and self.store.tests(env_id):
             self.generate(env_id, actor)
         self.store.audit(actor, "settings.update", env_id, {k: ("…" if k in ("bi", "data") else v) for k, v in patch.items()})
         return self.env(env_id).public_dict()
@@ -772,6 +791,54 @@ class Service:
             out["extra_reports"] = [{"name": r["name"], "visuals": len(r.get("visuals", [])), "pages": r.get("pages", 0)} for r in extra]
             out["vpax"] = {"source": vpax.get("source"), "total_bytes": vpax.get("total_bytes"), "uploaded_at": vpax.get("uploaded_at")} if vpax else None
         return out
+
+    # ----------------------------------------------------------- performance (DAX Studio-style)
+    def performance(self, env_id: str) -> dict:
+        from .analyzers.performance import analyze_performance, vertipaq_view
+        pa = (self.store.snapshot(env_id, "perf_analyzer") or {}).get("body")
+        vpax = (self.store.snapshot(env_id, "usage_vpax") or {}).get("body")
+        usage_rows = []
+        if vpax:
+            try:
+                usage_rows = self.usage(env_id).get("objects", [])
+            except Exception:  # noqa: BLE001
+                pass
+        env = self.env(env_id)
+        bi = env.bi
+        can_query = bi.platform == "powerbi" and bool(bi.config.get("workspace_id") and bi.config.get("dataset_id"))
+        return {"analyzer": ({**analyze_performance(pa, self.model(env_id)), "source": pa.get("source"),
+                              "uploaded_at": pa.get("uploaded_at")} if pa else None),
+                "vertipaq": vertipaq_view(vpax, usage_rows),
+                "dax_query": {"available": can_query,
+                              "why": "" if can_query else "Add the Power BI workspace ID and semantic model (dataset) ID with a "
+                                                          "service principal in Settings › BI platform to run DAX queries."}}
+
+    def set_performance_file(self, env_id: str, data: Optional[bytes], filename: str, actor: str) -> dict:
+        from .analyzers.performance import parse_performance_analyzer
+        if data is None:
+            self.store.save_snapshot(env_id, "perf_analyzer", None)
+            return self.performance(env_id)
+        parsed = parse_performance_analyzer(data)
+        parsed.update({"source": filename, "uploaded_at": now_iso()})
+        self.store.save_snapshot(env_id, "perf_analyzer", parsed)
+        self.store.audit(actor, "performance.upload", env_id, {"file": filename, "visuals": len(parsed["visuals"])})
+        return self.performance(env_id)
+
+    def run_dax_query(self, env_id: str, query: str, runs: int, actor: str) -> dict:
+        from .analyzers.performance import is_read_only_dax
+        if not is_read_only_dax(query):
+            raise ValueError("Only DAX queries are allowed: start with EVALUATE (or DEFINE ... EVALUATE).")
+        bi = self.connector(self.env(env_id), "bi")
+        if not hasattr(bi, "run_dax"):
+            raise ValueError("DAX queries run against a published Power BI semantic model - set it up in Settings › BI platform.")
+        out, times = None, []
+        for _ in range(max(1, min(int(runs or 1), 5))):
+            out = bi.run_dax(query)
+            times.append(out["ms"])
+        self.store.audit(actor, "performance.dax_query", env_id, {"chars": len(query), "runs": len(times), "ms": times})
+        return {**out, "timings_ms": times, "first_ms": times[0], "best_ms": min(times),
+                "note": "Times include the network round trip to the Power BI service; the first run is usually slower "
+                        "(cold cache)."}
 
     def dead_measures(self, env_id: str) -> set:
         from .analyzers.usage import unused_measures
@@ -934,8 +1001,10 @@ class Service:
                     self.store.save_kpi(env_id, k.model_dump(mode="json"))
             kpis = self.kpis(env_id)
         analyses = analyze_model(model, env, kpis)
+        src = self.store.snapshot(env_id, "source_types") if env.project else None
         tests = generate_tests(env, kpis, model, analyses, load_requirements(env),
-                               scope=self.scope(env_id) if env.project else None)
+                               scope=self.scope(env_id) if env.project else None,
+                               source_columns=((src or {}).get("body") or {}).get("columns"))
         keep = {t.id for t in tests}
         for old in self.store.tests(env_id):               # tests now out of scope are removed
             if old["id"] not in keep and old.get("generated_by") != "user":
@@ -988,6 +1057,10 @@ class Service:
             data = self.connector(env, "data")
             if hasattr(data, "connection"):          # SQL databases: connect once up front, reuse for every test
                 data.connection()
+            if hasattr(data, "warehouse_ready"):     # Databricks: do not queue every test on a stopped warehouse
+                ready, why = data.warehouse_ready(start=True)
+                if not ready:
+                    data, data_error = None, why[:300]
         except Exception as e:  # noqa: BLE001
             data, data_error = None, str(e).splitlines()[0][:200]
         ctx = ExecContext(env=env, bi=bi, data=data, kpis={k.id: k for k in kpis}, model=model, analyses=analyses,
@@ -1001,7 +1074,17 @@ class Service:
         run_id = new_run_id()
         self.store.start_run(run_id, env_id, ctx.mode.value, actor)
         results: list[TestResult] = []
-        for t in tests:
+        deadline = time.monotonic() + float(os.environ.get("BIQA_RUN_BUDGET", "240" if os.environ.get("VERCEL") else "0") or 0)
+        for i, t in enumerate(tests):
+            if deadline and time.monotonic() > deadline and os.environ.get("VERCEL"):   # hosted: finish before the hard cut-off
+                for rest in tests[i:]:
+                    r = TestResult(test_id=rest.id, run_id=run_id, status=Status.NOT_EXECUTED, mode=ctx.mode,
+                                   message="Not run: the time limit for one run on the hosted app was reached - "
+                                           "click Run again to continue with the remaining tests.",
+                                   executed_at=now_iso())
+                    results.append(r)
+                    self.store.save_result(r.model_dump(mode="json"))
+                break
             r = execute_test(ctx, t, run_id)
             results.append(r)
             self.store.save_result(r.model_dump(mode="json"))

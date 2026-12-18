@@ -1,0 +1,478 @@
+{
+ "version": "1.1.0",
+ "events": [
+  {
+   "name": "User Action",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.000Z",
+   "id": "act1",
+   "metrics": {
+    "sourceLabel": "UserAction_Refresh"
+   }
+  },
+  {
+   "name": "Visual Container Lifecycle",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.020Z",
+   "end": "2026-12-18T15:00:02.870Z",
+   "id": "barCsatByState",
+   "metrics": {
+    "visualTitle": "CSAT by State",
+    "visualId": "barCsatByState",
+    "visualType": "clusteredBarChart",
+    "initialLoad": true,
+    "status": "Succeeded"
+   }
+  },
+  {
+   "name": "Query",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.170Z",
+   "end": "2026-12-18T15:00:02.575Z",
+   "id": "1504f0d0-0c5c-4529-ae42-14126de6e1c1",
+   "parentId": "barCsatByState"
+  },
+  {
+   "name": "Execute Semantic Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.170Z",
+   "end": "2026-12-18T15:00:02.573Z",
+   "id": "1a008901-c889-4565-bc0f-8193afcd9eec",
+   "parentId": "1504f0d0-0c5c-4529-ae42-14126de6e1c1"
+  },
+  {
+   "name": "Execute DAX Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.171Z",
+   "end": "2026-12-18T15:00:02.571Z",
+   "id": "A90DCC60-77F5-40A7-BBA7-530460739171",
+   "parentId": "1a008901-c889-4565-bc0f-8193afcd9eec",
+   "metrics": {
+    "QueryText": "// DAX Query\nEVALUATE\n  ROW(\"CSAT Score\", [CSAT Score])",
+    "RowCount": 12
+   }
+  },
+  {
+   "name": "Execute Query",
+   "component": "AS",
+   "start": "2026-12-18T15:00:00.172Z",
+   "end": "2026-12-18T15:00:02.570Z",
+   "id": "5928BF13-85A2-49FD-A55D-0029DF28E89F",
+   "parentId": "A90DCC60-77F5-40A7-BBA7-530460739171"
+  },
+  {
+   "name": "Render",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:02.576Z",
+   "end": "2026-12-18T15:00:02.726Z",
+   "id": "19fd5d4c-5ede-47bc-803e-170d260ef375",
+   "parentId": "barCsatByState"
+  },
+  {
+   "name": "Visual Container Lifecycle",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.020Z",
+   "end": "2026-12-18T15:00:01.700Z",
+   "id": "cardFCR",
+   "metrics": {
+    "visualTitle": "First Contact Resolution %",
+    "visualId": "cardFCR",
+    "visualType": "card",
+    "initialLoad": true,
+    "status": "Succeeded"
+   }
+  },
+  {
+   "name": "Query",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.470Z",
+   "end": "2026-12-18T15:00:00.655Z",
+   "id": "885ace9f-bd16-43a6-bb22-05f074e4a66d",
+   "parentId": "cardFCR"
+  },
+  {
+   "name": "Execute Semantic Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.470Z",
+   "end": "2026-12-18T15:00:00.653Z",
+   "id": "4c6b746f-9e65-4ecf-a6fb-5e130da02501",
+   "parentId": "885ace9f-bd16-43a6-bb22-05f074e4a66d"
+  },
+  {
+   "name": "Execute DAX Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.471Z",
+   "end": "2026-12-18T15:00:00.651Z",
+   "id": "F1D051CB-D28E-4F6B-8492-729C0C17F72F",
+   "parentId": "4c6b746f-9e65-4ecf-a6fb-5e130da02501",
+   "metrics": {
+    "QueryText": "// DAX Query\nEVALUATE\n  ROW(\"FCR %\", [FCR %])",
+    "RowCount": 40000
+   }
+  },
+  {
+   "name": "Execute Query",
+   "component": "AS",
+   "start": "2026-12-18T15:00:00.472Z",
+   "end": "2026-12-18T15:00:00.650Z",
+   "id": "972C58A7-81F5-4EB7-8C12-87E3A58506CA",
+   "parentId": "F1D051CB-D28E-4F6B-8492-729C0C17F72F"
+  },
+  {
+   "name": "Render",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.656Z",
+   "end": "2026-12-18T15:00:01.256Z",
+   "id": "3614eebb-525c-4f2e-a4ac-f5e885b379d1",
+   "parentId": "cardFCR"
+  },
+  {
+   "name": "Visual Container Lifecycle",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.020Z",
+   "end": "2026-12-18T15:00:02.750Z",
+   "id": "cardTotalCases",
+   "metrics": {
+    "visualTitle": "Total Cases",
+    "visualId": "cardTotalCases",
+    "visualType": "card",
+    "initialLoad": true,
+    "status": "Succeeded"
+   }
+  },
+  {
+   "name": "Query",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:01.320Z",
+   "end": "2026-12-18T15:00:01.415Z",
+   "id": "3a7156ce-b19b-4664-a3bd-5621e1acbc3b",
+   "parentId": "cardTotalCases"
+  },
+  {
+   "name": "Execute Semantic Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:01.320Z",
+   "end": "2026-12-18T15:00:01.413Z",
+   "id": "6355ec18-c6ce-417f-8a10-9458ba831d35",
+   "parentId": "3a7156ce-b19b-4664-a3bd-5621e1acbc3b"
+  },
+  {
+   "name": "Execute DAX Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:01.321Z",
+   "end": "2026-12-18T15:00:01.411Z",
+   "id": "B6460118-07CF-4B53-A5C2-DF6263C37BCF",
+   "parentId": "6355ec18-c6ce-417f-8a10-9458ba831d35",
+   "metrics": {
+    "QueryText": "// DAX Query\nEVALUATE\n  ROW(\"Total Cases\", [Total Cases])",
+    "RowCount": 3
+   }
+  },
+  {
+   "name": "Execute Query",
+   "component": "AS",
+   "start": "2026-12-18T15:00:01.322Z",
+   "end": "2026-12-18T15:00:01.410Z",
+   "id": "907A6589-8D6B-4AE4-A039-7B6FB357CBF8",
+   "parentId": "B6460118-07CF-4B53-A5C2-DF6263C37BCF"
+  },
+  {
+   "name": "Render",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:01.416Z",
+   "end": "2026-12-18T15:00:01.456Z",
+   "id": "59a71556-eeb3-49ee-903d-569453d76532",
+   "parentId": "cardTotalCases"
+  },
+  {
+   "name": "Visual Container Lifecycle",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.020Z",
+   "end": "2026-12-18T15:00:00.190Z",
+   "id": "lineCasesByMonth",
+   "metrics": {
+    "visualTitle": "Cases by Month",
+    "visualId": "lineCasesByMonth",
+    "visualType": "lineChart",
+    "initialLoad": true,
+    "status": "Succeeded"
+   }
+  },
+  {
+   "name": "Query",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.060Z",
+   "end": "2026-12-18T15:00:00.125Z",
+   "id": "29ecb85e-9012-4d82-92fd-7006ca727494",
+   "parentId": "lineCasesByMonth"
+  },
+  {
+   "name": "Execute Semantic Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.060Z",
+   "end": "2026-12-18T15:00:00.123Z",
+   "id": "59bbd043-0988-44c5-9c5b-feac6b949490",
+   "parentId": "29ecb85e-9012-4d82-92fd-7006ca727494"
+  },
+  {
+   "name": "Execute DAX Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.061Z",
+   "end": "2026-12-18T15:00:00.121Z",
+   "id": "2D2E3DC7-7B03-44CC-A8EB-D61C5E216CAB",
+   "parentId": "59bbd043-0988-44c5-9c5b-feac6b949490",
+   "metrics": {
+    "QueryText": "// DAX Query\nEVALUATE\n  ROW(\"Total Cases\", [Total Cases])",
+    "RowCount": 1
+   }
+  },
+  {
+   "name": "Execute Query",
+   "component": "AS",
+   "start": "2026-12-18T15:00:00.062Z",
+   "end": "2026-12-18T15:00:00.120Z",
+   "id": "73A1FCB6-EE7E-4585-AC69-D035DBA05C51",
+   "parentId": "2D2E3DC7-7B03-44CC-A8EB-D61C5E216CAB"
+  },
+  {
+   "name": "Render",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.126Z",
+   "end": "2026-12-18T15:00:00.156Z",
+   "id": "cdffeac8-61f8-4f09-ba0a-6e864cbaa9cd",
+   "parentId": "lineCasesByMonth"
+  },
+  {
+   "name": "Visual Container Lifecycle",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.020Z",
+   "end": "2026-12-18T15:00:01.610Z",
+   "id": "tableAgents",
+   "metrics": {
+    "visualTitle": "Agent Workload",
+    "visualId": "tableAgents",
+    "visualType": "tableEx",
+    "initialLoad": true,
+    "status": "Succeeded"
+   }
+  },
+  {
+   "name": "Query",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.120Z",
+   "end": "2026-12-18T15:00:01.425Z",
+   "id": "100a8e8f-58df-4568-b5ed-4376486a04eb",
+   "parentId": "tableAgents"
+  },
+  {
+   "name": "Execute Semantic Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.120Z",
+   "end": "2026-12-18T15:00:01.423Z",
+   "id": "fdf9534e-39bc-4288-adf0-ce2ac5bb1718",
+   "parentId": "100a8e8f-58df-4568-b5ed-4376486a04eb"
+  },
+  {
+   "name": "Execute DAX Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.121Z",
+   "end": "2026-12-18T15:00:01.421Z",
+   "id": "988B403A-D783-45D0-B1D1-829C48845F75",
+   "parentId": "fdf9534e-39bc-4288-adf0-ce2ac5bb1718",
+   "metrics": {
+    "QueryText": "// DAX Query\nEVALUATE\n  ROW(\"Total Cases\", [Total Cases])",
+    "RowCount": 120
+   }
+  },
+  {
+   "name": "Execute Query",
+   "component": "AS",
+   "start": "2026-12-18T15:00:00.122Z",
+   "end": "2026-12-18T15:00:01.420Z",
+   "id": "1269F258-7ED1-4338-8340-55CC7F64B5BB",
+   "parentId": "988B403A-D783-45D0-B1D1-829C48845F75"
+  },
+  {
+   "name": "Render",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:01.426Z",
+   "end": "2026-12-18T15:00:01.516Z",
+   "id": "e198bb02-3007-437b-a663-eb7f20f3b569",
+   "parentId": "tableAgents"
+  },
+  {
+   "name": "Visual Container Lifecycle",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.020Z",
+   "end": "2026-12-18T15:00:00.130Z",
+   "id": "cardAHT",
+   "metrics": {
+    "visualTitle": "Avg Handle Time",
+    "visualId": "cardAHT",
+    "visualType": "card",
+    "initialLoad": true,
+    "status": "Succeeded"
+   }
+  },
+  {
+   "name": "Query",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.045Z",
+   "end": "2026-12-18T15:00:00.090Z",
+   "id": "6cbdb034-028b-438d-b188-29ea25fcc755",
+   "parentId": "cardAHT"
+  },
+  {
+   "name": "Execute Semantic Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.045Z",
+   "end": "2026-12-18T15:00:00.088Z",
+   "id": "307d2a78-f765-400e-999b-32f261274b84",
+   "parentId": "6cbdb034-028b-438d-b188-29ea25fcc755"
+  },
+  {
+   "name": "Execute DAX Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.046Z",
+   "end": "2026-12-18T15:00:00.086Z",
+   "id": "0505DBD4-8225-4A3F-AC52-46E2C89C80CF",
+   "parentId": "307d2a78-f765-400e-999b-32f261274b84",
+   "metrics": {
+    "QueryText": "// DAX Query\nEVALUATE\n  ROW(\"Avg Handle Time (min)\", [Avg Handle Time (min)])",
+    "RowCount": 1
+   }
+  },
+  {
+   "name": "Execute Query",
+   "component": "AS",
+   "start": "2026-12-18T15:00:00.047Z",
+   "end": "2026-12-18T15:00:00.085Z",
+   "id": "04234004-D24A-4082-BF9C-10CC24FB4053",
+   "parentId": "0505DBD4-8225-4A3F-AC52-46E2C89C80CF"
+  },
+  {
+   "name": "Render",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.091Z",
+   "end": "2026-12-18T15:00:00.111Z",
+   "id": "b7048e83-bb63-4979-9283-8955c9ad82a4",
+   "parentId": "cardAHT"
+  },
+  {
+   "name": "Visual Container Lifecycle",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.020Z",
+   "end": "2026-12-18T15:00:00.190Z",
+   "id": "cardCustomers",
+   "metrics": {
+    "visualTitle": "Active Customers",
+    "visualId": "cardCustomers",
+    "visualType": "card",
+    "initialLoad": true,
+    "status": "Succeeded"
+   }
+  },
+  {
+   "name": "Query",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.050Z",
+   "end": "2026-12-18T15:00:00.130Z",
+   "id": "1b5e7bf5-b579-4841-933c-f3f90ad52340",
+   "parentId": "cardCustomers"
+  },
+  {
+   "name": "Execute Semantic Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.050Z",
+   "end": "2026-12-18T15:00:00.128Z",
+   "id": "787a0642-1be1-4b8b-aefe-2fac43f851b0",
+   "parentId": "1b5e7bf5-b579-4841-933c-f3f90ad52340"
+  },
+  {
+   "name": "Execute DAX Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.051Z",
+   "end": "2026-12-18T15:00:00.126Z",
+   "id": "EEECEA77-7249-40D7-8D86-DA1CE480A468",
+   "parentId": "787a0642-1be1-4b8b-aefe-2fac43f851b0",
+   "metrics": {
+    "QueryText": "// DAX Query\nEVALUATE\n  ROW(\"Total Customers\", [Total Customers])",
+    "RowCount": 5
+   }
+  },
+  {
+   "name": "Execute Query",
+   "component": "AS",
+   "start": "2026-12-18T15:00:00.052Z",
+   "end": "2026-12-18T15:00:00.125Z",
+   "id": "EC7015AB-4448-41F1-91C7-7CA72774E553",
+   "parentId": "EEECEA77-7249-40D7-8D86-DA1CE480A468"
+  },
+  {
+   "name": "Render",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.131Z",
+   "end": "2026-12-18T15:00:00.166Z",
+   "id": "40657a3a-3cad-48e2-8989-98c8968bc6ba",
+   "parentId": "cardCustomers"
+  },
+  {
+   "name": "Visual Container Lifecycle",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.020Z",
+   "end": "2026-12-18T15:00:00.105Z",
+   "id": "colFcrByState",
+   "metrics": {
+    "visualTitle": "FCR % by State",
+    "visualId": "colFcrByState",
+    "visualType": "clusteredColumnChart",
+    "initialLoad": true,
+    "status": "Succeeded"
+   }
+  },
+  {
+   "name": "Query",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.040Z",
+   "end": "2026-12-18T15:00:00.075Z",
+   "id": "c72a7f99-cf75-4dd9-8578-121d6c95368b",
+   "parentId": "colFcrByState"
+  },
+  {
+   "name": "Execute Semantic Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.040Z",
+   "end": "2026-12-18T15:00:00.073Z",
+   "id": "5f76b90e-3af0-47f7-a213-e57c36ff737f",
+   "parentId": "c72a7f99-cf75-4dd9-8578-121d6c95368b"
+  },
+  {
+   "name": "Execute DAX Query",
+   "component": "DSE",
+   "start": "2026-12-18T15:00:00.041Z",
+   "end": "2026-12-18T15:00:00.071Z",
+   "id": "A26EB844-7084-4317-9BA3-187A1E999D48",
+   "parentId": "5f76b90e-3af0-47f7-a213-e57c36ff737f",
+   "metrics": {
+    "QueryText": "// DAX Query\nEVALUATE\n  ROW(\"FCR %\", [FCR %])",
+    "RowCount": 1
+   }
+  },
+  {
+   "name": "Execute Query",
+   "component": "AS",
+   "start": "2026-12-18T15:00:00.042Z",
+   "end": "2026-12-18T15:00:00.070Z",
+   "id": "E82C7DAF-3DF5-4A60-A49E-B36188C49F91",
+   "parentId": "A26EB844-7084-4317-9BA3-187A1E999D48"
+  },
+  {
+   "name": "Render",
+   "component": "Report Canvas",
+   "start": "2026-12-18T15:00:00.076Z",
+   "end": "2026-12-18T15:00:00.091Z",
+   "id": "5d876b00-1bfd-4f76-b6f8-c2697951c0e0",
+   "parentId": "colFcrByState"
+  }
+ ]
+}

@@ -112,6 +112,76 @@ class DatabricksConnector(DataConnector):
             rows = [dict(zip(cols, r)) for r in cur.fetchall()]
         return rows, int((time.time() - t0) * 1000)
 
+    # ------------------------------------------------------------ SQL warehouse state (REST API, same credentials)
+    def warehouse_id(self) -> Optional[str]:
+        m = re.search(r"/(?:warehouses|endpoints)/([0-9a-fA-F]+)", str(self.config.get("http_path") or ""))
+        return m.group(1) if m else None
+
+    def _api(self, method: str, path: str, timeout: float = 15):
+        import requests
+        return requests.request(method, f"https://{self._host()}{path}", timeout=timeout,
+                                headers={"Authorization": f"Bearer {self._token()}"})
+
+    def warehouse_status(self) -> dict:
+        """{'state': RUNNING|STARTING|STOPPED|STOPPING|DELETED|..., 'name', 'size', ...} or {'error': reason}."""
+        wid = self.warehouse_id()
+        if not wid:
+            return {"error": "the HTTP path does not name a SQL warehouse (/sql/1.0/warehouses/<id>)"}
+        try:
+            r = self._api("GET", f"/api/2.0/sql/warehouses/{wid}")
+        except ConnectorError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"warehouse status unavailable ({type(e).__name__})"}
+        if r.status_code == 404:
+            return {"error": f"SQL warehouse {wid} not found - check the HTTP path", "missing": True}
+        if r.status_code in (401, 403):
+            return {"error": "the service principal may not view this warehouse - grant it CAN USE on the SQL warehouse",
+                    "forbidden": True}
+        if r.status_code != 200:
+            return {"error": f"warehouse status unavailable (HTTP {r.status_code})"}
+        j = r.json()
+        health = j.get("health") or {}
+        return {"id": wid, "state": j.get("state"), "name": j.get("name") or wid, "size": j.get("cluster_size"),
+                "serverless": bool(j.get("enable_serverless_compute")), "auto_stop_mins": j.get("auto_stop_mins"),
+                "clusters": j.get("num_clusters"), "health": health.get("status"),
+                "health_summary": health.get("summary") or (health.get("failure_reason") or {}).get("code")}
+
+    def start_warehouse(self) -> tuple[bool, str]:
+        wid = self.warehouse_id()
+        try:
+            r = self._api("POST", f"/api/2.0/sql/warehouses/{wid}/start")
+        except Exception as e:  # noqa: BLE001
+            return False, f"could not start it ({type(e).__name__})"
+        if r.status_code == 200:
+            return True, "start requested"
+        if r.status_code in (401, 403):
+            return False, "the service principal is not allowed to start it (needs CAN USE / CAN MONITOR on the warehouse)"
+        return False, f"start request failed (HTTP {r.status_code}): {r.text[:150]}"
+
+    def warehouse_ready(self, start: bool = True) -> tuple[bool, str]:
+        """Is the warehouse able to run a query now? Starts a stopped warehouse. Returns (ready, message for the user)."""
+        st = self.warehouse_status()
+        if "error" in st:
+            return (not st.get("missing")), ("" if not st.get("missing") else st["error"])   # unknown: let the query decide
+        name, state = st["name"], st.get("state")
+        kind = "serverless" if st.get("serverless") else "classic"
+        if state == "RUNNING":
+            if st.get("health") in ("FAILED", "DEGRADED"):
+                return True, f"warehouse '{name}' is running but reports {st['health']}: {st.get('health_summary') or ''}"
+            return True, ""
+        if state in ("STOPPED", "STOPPING") and start:
+            ok, why = self.start_warehouse()
+            eta = "about 10 seconds" if st.get("serverless") else "typically 3-5 minutes"
+            if ok:
+                return False, (f"SQL warehouse '{name}' ({kind}, {st.get('size') or 'size n/a'}) was stopped - VerityIQ asked "
+                               f"Databricks to start it; starting takes {eta}. Click Test connections again then.")
+            return False, f"SQL warehouse '{name}' is stopped and {why}. Start it in Databricks (SQL Warehouses) and retry."
+        if state == "STARTING":
+            eta = "about 10 seconds" if st.get("serverless") else "a few minutes for a classic warehouse"
+            return False, f"SQL warehouse '{name}' ({kind}) is starting - this takes {eta}. Click Test connections again shortly."
+        return False, f"SQL warehouse '{name}' is {state or 'in an unknown state'} - it cannot run queries now."
+
     TEST_WAIT = 90          # seconds to wait for the probe query; a stopped SQL warehouse can take minutes to start
 
     def _probe(self, wait: float) -> tuple[list[dict], int]:
@@ -150,15 +220,26 @@ class DatabricksConnector(DataConnector):
 
     def test_connection(self) -> ConnectionTestResult:
         try:
+            ready, why = self.warehouse_ready(start=True)
+            if not ready:
+                return ConnectionTestResult(False, f"Signed in as the service principal. {why}", RunMode.LIVE)
             rows, ms = self._probe(float(self.config.get("test_wait") or self.TEST_WAIT))
             return ConnectionTestResult(True, f"Connected as {rows[0]['usr']} via {self.auth_mode()} "
                                               f"(catalog {rows[0]['catalog']}, {ms} ms)", RunMode.LIVE)
         except WarehouseStarting as w:
             if w.signed_in:
+                st = self.warehouse_status() if self.warehouse_id() else {}
+                state = st.get("state")
+                detail = (f"The warehouse reports {state}" + (f" ({st.get('health')}: {st.get('health_summary')})"
+                                                               if st.get("health") not in (None, "HEALTHY") else "") + ". "
+                          if state else "")
+                cause = ("It is running, so the query is waiting in its queue: the warehouse may be busy (raise its maximum "
+                         "clusters) or the service principal may lack USE CATALOG / SELECT on the tables. "
+                         if state == "RUNNING" else
+                         "It is most likely still starting (a stopped classic warehouse can take several minutes). ")
                 return ConnectionTestResult(False, f"Signed in to Databricks as the service principal, but the SQL warehouse "
-                                                   f"did not answer within {int(w.wait)} s - it is most likely starting up "
-                                                   f"(a stopped warehouse can take a few minutes). Click Test connections again "
-                                                   f"in a minute.", RunMode.LIVE)
+                                                   f"did not answer within {int(w.wait)} s. {detail}{cause}"
+                                                   f"Click Test connections again in a minute.", RunMode.LIVE)
             return ConnectionTestResult(False, f"No answer from {self._host()} within {int(w.wait)} s - check the server "
                                                f"hostname, and that the workspace accepts connections from this app "
                                                f"(IP access lists / private link).", RunMode.LIVE)
