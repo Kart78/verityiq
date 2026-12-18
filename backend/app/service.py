@@ -1075,6 +1075,7 @@ class Service:
         return t
 
     def run(self, env_id: str, actor: str, test_ids: Optional[list[str]] = None, approved_only: bool = False) -> dict:
+        t_start = time.monotonic()                    # the hosted time limit counts from the request, warehouse wait included
         env = self.env(env_id)
         model = self.model(env_id)
         kpis = self.kpis(env_id)
@@ -1089,8 +1090,8 @@ class Service:
             data = self.connector(env, "data")
             if hasattr(data, "connection"):          # SQL databases: connect once up front, reuse for every test
                 data.connection()
-            if hasattr(data, "warehouse_ready"):     # Databricks: do not queue every test on a stopped warehouse
-                ready, why = data.warehouse_ready(start=True)
+            if hasattr(data, "wait_until_ready"):    # Databricks: start a stopped warehouse and wait for it
+                ready, why = data.wait_until_ready(float(os.environ.get("BIQA_WAREHOUSE_WAIT", "150")))
                 if not ready:
                     data, data_error = None, why[:300]
         except Exception as e:  # noqa: BLE001
@@ -1106,7 +1107,8 @@ class Service:
         run_id = new_run_id()
         self.store.start_run(run_id, env_id, ctx.mode.value, actor)
         results: list[TestResult] = []
-        deadline = time.monotonic() + float(os.environ.get("BIQA_RUN_BUDGET", "240" if os.environ.get("VERCEL") else "0") or 0)
+        budget = float(os.environ.get("BIQA_RUN_BUDGET", "260" if os.environ.get("VERCEL") else "0") or 0)
+        deadline = t_start + budget if budget else 0
         for i, t in enumerate(tests):
             if deadline and time.monotonic() > deadline and os.environ.get("VERCEL"):   # hosted: finish before the hard cut-off
                 for rest in tests[i:]:

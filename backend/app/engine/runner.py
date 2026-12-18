@@ -89,12 +89,24 @@ def _context_evidence(ctx: ExecContext, t: TestCase) -> Evidence:
     return Evidence(kind="note", label="Filter / grain alignment", content=rows)
 
 
+def _platform_name(ctx: ExecContext) -> str:
+    plat = getattr(getattr(ctx.env, "data", None), "platform", "") or "the source"
+    return {"databricks": "Databricks", "snowflake": "Snowflake", "files": "the source files"}.get(plat, plat)
+
+
 def _resolve_kpi(ctx: ExecContext, t: TestCase) -> KPIDefinition:
     k = ctx.kpis.get(t.kpi_id or "")
     if not k:
         raise Blocked(Status.BLOCKED, f"KPI {t.kpi_id} not found in registry.")
     ok, why = k.is_independently_defined()
     if not ok:
+        reasons = [n.split(": ", 1)[-1].split(". Provide")[0] for n in (getattr(k, "translation_notes", None) or [])
+                   if n.startswith("Not auto")]
+        if reasons and not k.all_specs():
+            raise Blocked(Status.NOT_VALIDATED,
+                          f"Not checked against the source: this measure's DAX has no automatic SQL equivalent ({reasons[0]}). "
+                          f"Add its business definition (DAX Analysis › open the KPI, or the definitions template) and it "
+                          f"will be recomputed from {_platform_name(ctx)}.")
         raise Blocked(Status.NOT_VALIDATED, f"Expected value cannot be independently established: {why}")
     if ctx.data is None:
         raise Blocked(Status.BLOCKED, _no_data(ctx))

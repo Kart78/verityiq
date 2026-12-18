@@ -148,11 +148,47 @@ def test_run_stops_early_when_warehouse_is_not_ready(monkeypatch):
     pid = c.post("/api/projects/sample").json()["id"]
 
     class FakeDbx:
-        def warehouse_ready(self, start=True):
-            return False, "SQL warehouse 'QA WH' is starting"
+        def wait_until_ready(self, max_wait=150):
+            return False, "SQL warehouse 'QA WH' is starting (waited 150 s)"
     monkeypatch.setattr(svc, "connector", lambda env, side: FakeDbx() if side == "data" else (_ for _ in ()).throw(RuntimeError("no bi")))
     t0 = time.time()
     out = svc.run(pid, "tester")
     assert time.time() - t0 < 10
     res = svc.store.results(out["run_id"]) if hasattr(svc.store, "results") else []
     assert out["summary"]
+
+
+def test_run_waits_for_a_starting_warehouse(monkeypatch):
+    states = iter(["STOPPED", "STARTING", "STARTING", "RUNNING"])
+    current = {"s": "STOPPED"}
+
+    def api(m, p):
+        if m == "POST":
+            return Resp(200)
+        current["s"] = next(states, "RUNNING")
+        return Resp(200, {"state": current["s"], "name": "QA WH"})
+    c, calls = conn_with(api)
+    ready, why = c.wait_until_ready(max_wait=5, poll=0.01)
+    assert ready and ("POST", "/api/2.0/sql/warehouses/3654502c98832f0d/start") in calls
+
+
+def test_wait_gives_up_with_reason(monkeypatch):
+    c, _ = conn_with(lambda m, p: Resp(200, {"state": "STARTING", "name": "QA WH"}))
+    ready, why = c.wait_until_ready(max_wait=0.05, poll=0.01)
+    assert not ready and "is starting" in why and "waited" in why
+
+
+def test_not_validated_explains_the_dax():
+    from app.engine.runner import _resolve_kpi, Blocked, ExecContext
+    from app.core.models import KPIDefinition, TestCase, BIBinding
+    from app.main import svc
+    from fastapi.testclient import TestClient
+    from app.main import app
+    pid = TestClient(app).post("/api/projects/sample").json()["id"]
+    k = KPIDefinition(id="K1", name="Rate", business_definition="", kind="simple", basis="inferred", approval_status="DRAFT",
+                      bi=BIBinding(measure="Rate"), translation_notes=["Not auto-translatable: uses LASTDATE time intelligence. Provide a definition"])
+    ctx = ExecContext(env=svc.env(pid), bi=None, data=object(), kpis={"K1": k}, model=None, analyses={})
+    t = TestCase(id="T", name="x", category="KPI", business_objective="", environment_id=pid, kpi_id="K1", executor="kpi_value")
+    with pytest.raises(Blocked) as e:
+        _resolve_kpi(ctx, t)
+    assert "uses LASTDATE time intelligence" in str(e.value) and "business definition" in str(e.value)

@@ -159,6 +159,22 @@ class DatabricksConnector(DataConnector):
             return False, "the service principal is not allowed to start it (needs CAN USE / CAN MONITOR on the warehouse)"
         return False, f"start request failed (HTTP {r.status_code}): {r.text[:150]}"
 
+    def wait_until_ready(self, max_wait: float = 180, poll: float = 10) -> tuple[bool, str]:
+        """For a test run: start a stopped warehouse and wait for it (up to max_wait s) instead of blocking every test."""
+        ready, why = self.warehouse_ready(start=True)
+        deadline = time.time() + max_wait
+        while not ready and time.time() < deadline:
+            time.sleep(poll)
+            state = self.warehouse_status().get("state")
+            if state == "RUNNING":
+                return True, ""
+            if state not in ("STARTING", "STOPPED", "STOPPING"):
+                ready, why = self.warehouse_ready(start=False)    # not something waiting will fix: report it
+                break
+        if not ready and "starting" in why:
+            why += f" (waited {int(max_wait)} s)"
+        return ready, why
+
     def warehouse_ready(self, start: bool = True) -> tuple[bool, str]:
         """Is the warehouse able to run a query now? Starts a stopped warehouse. Returns (ready, message for the user)."""
         st = self.warehouse_status()
