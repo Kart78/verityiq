@@ -39,6 +39,8 @@ def _filter_text(f: FilterSpec) -> str:
         if isinstance(v, (int, float)):
             return str(v)
         return '"' + str(v).replace('"', '""') + '"'
+    if f.op == "latest":
+        return f"{ref} = MAX({ref})"
     if f.op == "is null":
         return f"ISBLANK({ref})"
     if f.op == "is not null":

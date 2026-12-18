@@ -221,6 +221,11 @@ class _Ctx:
         return hit
 
 
+def _is_calendar(table: str) -> bool:
+    """A date dimension: LASTDATE/MAX there follows the calendar, not the data - not translated."""
+    return bool(re.search(r"(^|[_ ])(dim_?)?(date|calendar|time|period)s?($|[_ ])|^dates?$|^calendar", table, re.I))
+
+
 def fkey(table: str, column: str) -> str:
     return f"{table}.{column}"
 
@@ -294,6 +299,9 @@ class _Interp:
                 vals = (pa[0].value if pa[0].op == "in" else [pa[0].value]) + (pb[0].value if pb[0].op == "in" else [pb[0].value])
                 return [FilterSpec(field=pa[0].field, op="in", value=vals)]
             raise Untranslatable("OR across different columns", "filter")
+        if n[0] == "bin" and n[1] in ("=", "==") and self._latest_of(n[2], n[3]):
+            t, c = self._latest_of(n[2], n[3])
+            return [FilterSpec(field=fkey(t, c), op="latest")]
         if n[0] == "bin" and n[1] in ("=", "==", "<>", ">", ">=", "<", "<="):
             l, r = n[2], n[3]
             op = {"==": "=", "<>": "!="}.get(n[1], n[1])
@@ -330,11 +338,28 @@ class _Interp:
             return [FilterSpec(field=fkey(t, c), op="=", value=True)]
         raise Untranslatable("filter expression outside the supported subset", "filter")
 
+    def _latest_of(self, a, b) -> Optional[tuple[str, str]]:
+        """T[d] = MAX(T[d]) (directly or via a VAR), or = LASTDATE / CALCULATE(MAX(T[d])): the latest snapshot."""
+        for l, r in ((a, b), (b, a)):
+            if l[0] != "col":
+                continue
+            if r[0] == "call" and r[1] == "CALCULATE" and len(r[2]) == 1:
+                r = r[2][0]
+            if r[0] == "call" and r[1] in ("MAX", "LASTDATE") and len(r[2]) == 1 and r[2][0][0] == "col":
+                lc, rc = self.ctx.col(l[1], l[2]), self.ctx.col(r[2][0][1], r[2][0][2])
+                if lc == rc and not _is_calendar(lc[0]):
+                    return lc
+        return None
+
     def filter_arg(self, n) -> list[FilterSpec]:
         if n[0] == "call":
             name = n[1]
             if name == "KEEPFILTERS":
                 return self.filter_arg(n[2][0])
+            if name == "LASTDATE" and len(n[2]) == 1 and n[2][0][0] == "col":
+                t, c = self.ctx.col(n[2][0][1], n[2][0][2])
+                if not _is_calendar(t):              # last date of a data table = its latest snapshot
+                    return [FilterSpec(field=fkey(t, c), op="latest")]
             if name in TIME_INTEL:
                 raise Untranslatable(f"{name}() time intelligence depends on the report's date selection", "time-intelligence")
             if name in CONTEXT_MODIFIERS:
@@ -587,7 +612,8 @@ def describe(k: KPIDefinition) -> str:
         if s.per_field:
             agg = f"{ {'AVG': 'average', 'SUM': 'sum', 'MIN': 'minimum', 'MAX': 'maximum', 'COUNT': 'count'}.get(s.per_aggregation, s.per_aggregation)} per {s.per_field} of the " + agg
         if s.filters:
-            agg += " where " + " and ".join(f"{f.field} {f.op} {'' if f.value is None else repr(f.value)}".strip() for f in s.filters)
+            agg += " where " + " and ".join(f"{f.field} is the latest" if f.op == "latest" else
+                                            f"{f.field} {f.op} {'' if f.value is None else repr(f.value)}".strip() for f in s.filters)
         return agg
 
     def tree(n: dict) -> str:

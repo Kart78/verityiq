@@ -164,6 +164,8 @@ class _Builder:
     def predicate(self, f: FilterSpec, base: str, needed: set[str]) -> str:
         col = self.col(f.field, base, needed)
         op = f.op
+        if op == "latest":
+            raise MappingError("latest-snapshot filter outside a measure definition")
         if op == "is null":
             return f"{col} IS NULL"
         if op == "is not null":
@@ -189,10 +191,26 @@ class _Builder:
                 "AVG": f"AVG({col})", "MIN": f"MIN({col})", "MAX": f"MAX({col})"}[m.aggregation]
 
     def cte(self, name: str, m: MeasureSpec, context: list[FilterSpec], grain: Optional[str]) -> str:
-        filters = list(m.filters) + list(context)
+        filters = [f for f in list(m.filters) + list(context) if f.op != "latest"]
+        latest = [f for f in m.filters if f.op == "latest"]
         needed: set[str] = set()
         aggsql = self.agg(m, needed)
         preds = [self.predicate(f, m.table, needed) for f in filters]
+        if latest:
+            if grain or m.per_field:
+                raise MappingError("Latest-snapshot measures are compared on the total only, not per member")
+            # DAX evaluates MAX()/LASTDATE() in the outer filter context - the report/visual filters, NOT the measure's
+            # own CALCULATE filters - so the subquery carries only the context filters.
+            for f in latest:
+                sub_needed: set[str] = set()
+                col = self.col(f.field, m.table, needed)
+                sub_col = self.col(f.field, m.table, sub_needed)
+                ctx_preds = [self.predicate(x, m.table, sub_needed) for x in context if x.op != "latest"]
+                sub = [f"SELECT MAX({sub_col})", f"FROM {self.table(m.table)} AS {sql_alias(m.table)}"]
+                sub += self.join_path(m.table, sub_needed)
+                if ctx_preds:
+                    sub.append("WHERE " + " AND ".join(ctx_preds))
+                preds = preds + [f"{col} = (" + " ".join(sub) + ")"]
         sel = []
         gsql = self.col(grain, m.table, needed) if grain else None
         psql = self.col(m.per_field, m.table, needed) if m.per_field else None

@@ -40,7 +40,8 @@ class RunMode(str, Enum):
 class FilterSpec(BaseModel):
     """A filter expressed once, in business terms, then translated for each side."""
     field: str                         # logical field name, e.g. "case_status"
-    op: Literal["=", "!=", "in", "not in", ">", ">=", "<", "<=", "is null", "is not null"] = "="
+    # "latest": keep only the rows at the column's highest value in the current context (latest snapshot / LASTDATE)
+    op: Literal["=", "!=", "in", "not in", ">", ">=", "<", "<=", "is null", "is not null", "latest"] = "="
     value: Any = None
 
 
